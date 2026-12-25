@@ -5,6 +5,7 @@ struct BarView: View {
     @ObservedObject var tappy = Operator.shared
     @ObservedObject var voice = Operator.shared.voice
     @ObservedObject var engine = Engine.shared
+    @ObservedObject var startup = Startup.shared
     var openMain: () -> Void = {}
     var hide: () -> Void = {}
     var resized: (CGSize) -> Void = { _ in }
@@ -75,6 +76,8 @@ struct BarView: View {
             both(aside.words, tappy.shown.note)
         } else if case .answer(let said, let worked) = tappy.mode, Self.isShort(said, worked) {
             Label(said, systemImage: "checkmark").font(.system(size: 14.5)).lineLimit(1)
+        } else if starting {
+            Text("Starting…").font(.system(size: 14.5)).lineLimit(1)
         } else if inPage {
             Text(voice.standby && voice.open ? "Say “Hey Tappy”" : prompt).font(.system(size: 14.5)).lineLimit(1)
         } else {
@@ -85,6 +88,8 @@ struct BarView: View {
                 .accessibilityLabel("Ask Tappy")
         }
     }
+    /// Still loading, and nothing else going on. What is said now is heard all the same.
+    private var starting: Bool { startup.active && tappy.mode == .idle && !voice.listening && text.isEmpty && !typing }
     /// The user's words, and under them what is happening with them.
     private func both(_ words: String, _ note: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -106,7 +111,8 @@ struct BarView: View {
         if demo != nil { Wave(level: 0.6).frame(width: 84, height: 32).padding(.trailing, 10) }
         else if voice.listening { Wave(level: voice.level).frame(width: hearing && tappy.mode != .asking ? 84 : 44, height: hearing ? 32 : 22) }
         else if case .working = tappy.mode { Spinner() }
-        if demo != nil {}
+        else if starting { Spinner().padding(.trailing, 14) }
+        if demo != nil || starting {}
         else if voice.listening || tappy.busy || tappy.followingUp {
             Button { tappy.stop() } label: {
                 RoundedRectangle(cornerRadius: 2.5).fill(Color.white).frame(width: 12, height: 12).frame(width: 38, height: 38).background(.white.opacity(0.18), in: Circle())

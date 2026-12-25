@@ -48,3 +48,18 @@ computer voices, not a person:
 
 Before names are put right, both get about the same number of words wrong (35 and 29 of 465). Parakeet spells “Tappy” better, Apple “WhatsApp” and “ChatGPT”.
 `Spelling.apps` fixes those. Known limit: longer silence after something that sounds complete ends the request, but going on still joins it.
+
+### Whisper, for the name
+
+Parakeet writes “Hey Tappy” in many ways, depending on the voice: “Hit happy”, “Ate happy”, “He type in”. In a test with one person's 25 recordings it
+missed the name in 5 of 22. So when the first words come near the name, or a request has nothing in front, Whisper large v3 turbo (1.6 GB) reads
+the same second or two and decides. It is given a few names to expect, but never “Hey Tappy” itself: with that it heard the name in 3 of 32 clips that don't have it.
+
+| | Name heard, of 22 | Woken by 32 clips without it |
+| --- | --- | --- |
+| Parakeet and the first spelling rules | 17 | not measured |
+| With Whisper, same rules | 21 | not measured |
+| With Whisper and more rules (now) | 21 | 0 |
+
+The request stays with Parakeet. Reading it again with Whisper was tried and dropped: on the same recordings it got wrong what Parakeet had right
+(“Koa” for Goa, “note” for Notes). One person and one room, so measure your own: open Tappy with `--args --voice-test`, then run `--check voicetest`.

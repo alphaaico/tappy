@@ -250,6 +250,7 @@ struct Hero: View {
     @ObservedObject var talk = Operator.shared.talk
     @ObservedObject var voice = Operator.shared.voice
     @ObservedObject var engine = Engine.shared
+    @ObservedObject var startup = Startup.shared
     @ObservedObject var memory = Memory.shared
     @AppStorage("hotkey") private var hotkey = 0
     @AppStorage("wake") private var wake = true
@@ -289,6 +290,7 @@ struct Hero: View {
     }
     private var status: String {
         if engine.phase == .asleep { return "Resting to save memory. It wakes when you talk to it." }
+        if startup.active { return "Starting. This takes a few seconds." }
         if engine.phase != .ready { return "Waking the model" }
         if tappy.followingUp { return "Listening. Just keep talking." }
         return voice.listening ? "Listening to you" : voice.standby ? "Listening for its name. Or hold \(HotKey.choices[hotkey].name) in any app." : "Hold \(HotKey.choices[hotkey].name) in any app and talk."
@@ -519,6 +521,7 @@ struct SettingsPage: View {
     @AppStorage("speaks") private var speaks = true
     @AppStorage("pause") private var pause = Voice.usualPause
     @AppStorage("ears") private var ears = "parakeet"
+    @AppStorage("secondEars") private var secondEars = true
     @AppStorage("restMinutes") private var restMinutes = 0
     @AppStorage("wake") private var wake = true
     @AppStorage("guided") private var guided = true
@@ -541,6 +544,8 @@ struct SettingsPage: View {
                 Row(title: "Speech to text", detail: "Parakeet is fast and understands English. Apple’s is used for other languages. Both run on this Mac.") {
                     Choice(title: "Speech to text", value: $ears, options: [("Parakeet", "parakeet"), ("Apple", "apple")]).onChange(of: ears) { Task { try? await Parakeet.shared.prepare(download: true) }; Operator.shared.voice.cancel() }
                 }
+                Line()
+                Row(title: "Check its name with Whisper", detail: "Helps Tappy hear “Hey Tappy” in more voices. Uses about 1.6 GB of memory on this Mac.") { Toggle("Check its name with Whisper", isOn: $secondEars).labelsHidden().toggleStyle(.switch).disabled(!Whisper.installed).onChange(of: secondEars) { Task { if Whisper.on { await Whisper.shared.prepare() } else { await Whisper.shared.stop() } } } }
                 Line()
                 Row(title: "Speak short replies", detail: Speech.voice == nil ? "macOS doesn’t let Tappy use the American Siri voice, so replies are only written for now." : "Answers, questions and problems, in the American Siri voice. Say “stop” or press Esc to cut it short.") { Toggle("Speak short replies", isOn: Speech.voice == nil ? .constant(false) : $speaks).labelsHidden().toggleStyle(.switch).disabled(Speech.voice == nil).onChange(of: speaks) { Speech.shared.stop() } }
                 Line()

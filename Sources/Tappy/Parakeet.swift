@@ -78,6 +78,9 @@ final class Follower: @unchecked Sendable {
     init(_ mode: Mode) { _mode = mode }
 
     private static let rate = 16000
+    /// Names for Whisper to expect.
+    var hint = ""
+    private var tries = 0
     private var samples: [Float] = [], unread = 0, quiet = 0, voiced = false, unreadVoice = false, room = -50.0
 
     /// Calls `heard` with the words so far, and whether they are final.
@@ -93,19 +96,30 @@ final class Follower: @unchecked Sendable {
                 if samples.count > Self.rate * 6 / 10 { samples.removeFirst(samples.count - Self.rate * 6 / 10) }
                 unread = 0
             } else if still >= ends {
-                await heard(try await Parakeet.shared.read(samples), true); restart(keeping: 0)
+                await heard(await named(try await Parakeet.shared.read(samples)), true); restart(keeping: 0)
             } else if seconds > longest {
                 // Someone keeps talking. Cut where it's quietest.
                 let cut = quietest(), tail = Array(samples[cut...])
-                await heard(try await Parakeet.shared.read(Array(samples[..<cut])), true)
+                await heard(await named(try await Parakeet.shared.read(Array(samples[..<cut]))), true)
                 restart(keeping: 0); samples = tail; voiced = true; unreadVoice = true; unread = tail.count
             } else if unreadVoice, unread > Self.rate * (mode == .waiting ? 50 : 35) / 100 || still > 0.16 {
                 unread = 0; unreadVoice = false
-                await heard(try await Parakeet.shared.read(samples), false)
+                let text = try await Parakeet.shared.read(samples)
+                await heard(still > 0.16 && tries < 3 ? await named(text) : text, false)
                 lock.withLock { _behind = unreadVoice }
             }
         }
         if voiced, !Task.isCancelled { await heard(try await Parakeet.shared.read(samples), true) }
+    }
+
+    /// Parakeet writes the name in many ways, depending on the voice. When it
+    /// may have been said, Whisper decides.
+    private func named(_ text: String) async -> String {
+        guard mode == .waiting, Wake.command(in: text) == nil, Wake.mayBe(text) else { return text }
+        tries += 1
+        guard let second = await Whisper.shared.read(samples, hint: hint), Wake.command(in: second) != nil || Wake.isAlone(second) && Wake.saysName(second) else { return text }
+        Log.trace("Whisper heard the name: \(second.prefix(60))")
+        return second
     }
 
     private func take(_ buffer: AVAudioPCMBuffer) {
@@ -119,7 +133,7 @@ final class Follower: @unchecked Sendable {
             lock.withLock { _lastVoice = Date(); _behind = true }
         } else { quiet += count }
     }
-    private func restart(keeping: Int) { samples = Array(samples.suffix(keeping)); unread = 0; quiet = 0; voiced = false; unreadVoice = false; lock.withLock { _behind = false } }
+    private func restart(keeping: Int) { samples = Array(samples.suffix(keeping)); unread = 0; quiet = 0; voiced = false; unreadVoice = false; tries = 0; lock.withLock { _behind = false } }
     private func quietest() -> Int {
         let step = Self.rate / 10, from = max(step, samples.count - Self.rate * 4)
         var best = samples.count - step, least = Float.infinity

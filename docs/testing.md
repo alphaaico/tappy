@@ -42,6 +42,10 @@ open -n -W --stdout /tmp/tappy-contacts.txt /Applications/Tappy.app --args --che
 .build/release/Tappy --check mac --only behaviour
 # With a real microphone: open Tappy with “--args -trace YES” to see what it hears and does.
 .build/release/Tappy --check wake --part main          # "Hey Tappy" in many voices; also --part talk and --part others
+# Your own voice: record 25 phrases, then see what Tappy makes of them. Carries nothing out. The recordings stay in
+# ~/Library/Application Support/Tappy/voice-test/clips until you delete them on that page.
+open -n /Applications/Tappy.app --args --voice-test
+.build/release/Tappy --check voicetest --out /tmp/voice.json   # scripts/compare-voices.py sets Whisper beside it
 .build/release/Tappy --check mac --only voice          # spoken requests from start to finish
 # In real apps (Calculator, TextEdit, Safari), with the installed app's permissions:
 open -n -W --stdout /tmp/tappy-apps.txt /Applications/Tappy.app --args --check apps

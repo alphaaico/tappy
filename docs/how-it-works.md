@@ -17,6 +17,7 @@ Notes for people reading or changing the code. All files named here are in `Sour
 | When to stop and ask | `Risk.swift` |
 | Speech to text: the microphone, pauses and Apple’s recognizer | `Voice.swift` |
 | Speech to text in English (Parakeet v2) | `Parakeet.swift` |
+| A second look at “Hey Tappy”, and “Starting…” until everything has loaded | `Whisper.swift`, `Resources/listen.py` |
 | Long dictation and its spoken commands | `Dictation.swift` |
 | The bar's place, the shortcut and giving way to the user | `AppShell.swift` |
 | The MLX model server | `Engine.swift`, `Resources/serve.py` |
@@ -85,7 +86,7 @@ While it talks, macOS removes Tappy's voice from the microphone (measured: 34 dB
 - That cache holds what was on the screen, so it is never written to disk (`APC_DISK_ENABLED=0`; the engine's own default is on).
 - Past requests and answers are saved in `memory.json` unless that is switched off, and can be continued from Home or with “continue our last conversation”.
 - Names and words: Apple’s recognizer ignores word hints, so `Spelling.swift` puts the dictionary, people and own details right in what was heard, by letters and by sound. `--check mac --only words` speaks sentences with and without it.
-- Memory: about 3.6 GB at rest, briefly 5 GB while it works. Each test copy loads its own model, so run at most two at once.
+- Memory: about 3.6 GB at rest, briefly 5 GB while it works, plus 1.7 GB for Whisper. Each test copy loads its own models, so run at most two at once.
 - The logo is `Glyph` in `Look.swift` for the menu bar, bar and window, and `Resources/Tappy.icon` (the same shape) for the Dock and Finder. Building needs Xcode.
 
 With full access (System Settings → System & App Protection Override → Override System Protections) Tappy may also press keys and move the pointer. Words still go straight into the text box, because typed ones get autocorrected ("Tappy" became "Happy"). Keys are used for shortcuts, for Return in search boxes, and where an app offers no other way in.

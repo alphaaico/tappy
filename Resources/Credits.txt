@@ -11,7 +11,12 @@ Speech recognition in English uses Parakeet TDT 0.6B v2 by NVIDIA, licensed unde
 CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), converted to Core ML by
 FluidInference: https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml
 
-It runs with FluidAudio by FluidInference (https://github.com/FluidInference/FluidAudio),
+“Hey Tappy” is checked with Whisper large v3 turbo by OpenAI (https://github.com/openai/whisper),
+MIT, converted to MLX by mlx-community:
+https://huggingface.co/mlx-community/whisper-large-v3-turbo-asr-fp16. It runs with mlx-audio
+(https://github.com/Blaizzy/mlx-audio), MIT.
+
+Parakeet runs with FluidAudio by FluidInference (https://github.com/FluidInference/FluidAudio),
 licensed as follows.
 
                                  Apache License

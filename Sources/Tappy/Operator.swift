@@ -395,6 +395,7 @@ final class Operator: ObservableObject {
         if !busy { mode = .listening; look() }
         if fixture == nil { NSSound(named: "Pop")?.play() }
         Task { try? await engine.wake() }
+        Task { await Whisper.shared.prepare() }
         return true
     }
     /// The request that came with the name.

@@ -228,6 +228,14 @@ enum WakeChecks {
     static func start() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         print("ears: \(await Parakeet.shared.ready && Parakeet.chosen ? "Parakeet" : "Apple")")
+        // Only the name, then nothing: how long after its last sound the bar can react.
+        for (who, line) in [("Rishi", "Hey Tappy."), ("Samantha", "Hey Tappy."), ("Aman", "Hey Tappy.")] {
+            let file = try speak(line, who), voice = Voice(), began = Date(); voice.source = file
+            let length = Double(file.length) / file.processingFormat.sampleRate; var woke: Double?
+            try await voice.wait(hints: [], woken: { woke = Date().timeIntervalSince(began); return true }, done: { _ in })
+            while woke == nil, Date().timeIntervalSince(began) < 8 { await Hands.pause(10) }
+            print(String(format: "name only, \(who): clip %.2f s, woke at %.2f s", length, woke ?? -1)); voice.cancel()
+        }
         for turn in 1...6 {
             let file = try speak("Hey Tappy, open the calculator.", "Rishi"), voice = Voice(), length = Double(file.length) / file.processingFormat.sampleRate; voice.source = file
             let runs = await Parakeet.shared.runs, busy = await Parakeet.shared.busy, began = Date(); var first: Double?, woke: Double?, done: Double?

@@ -16,7 +16,7 @@ MainActor.assumeIsolated {
         Task { @MainActor in
             do {
                 // “-ears apple” checks Apple's recognizer instead.
-                if ["speech", "dictation", "wake", "pauses", "alone", "echo", "aloud", "mic", "start", "finished", "standby", "compare", "do", "writehere"].contains(kind), Parakeet.chosen { try await Parakeet.shared.prepare(download: false) }
+                if ["speech", "dictation", "wake", "pauses", "alone", "echo", "aloud", "mic", "start", "finished", "standby", "compare", "do", "writehere"].contains(kind), Parakeet.chosen { try await Parakeet.shared.prepare(download: false); await Whisper.shared.prepare() }
                 switch kind {
                 case "access": Checks.access()
                 case "rules": Checks.rules()

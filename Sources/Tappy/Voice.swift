@@ -116,6 +116,7 @@ final class Voice: ObservableObject {
                 guard session == mine else { return }
                 let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
                 let follower = Follower(standby ? .waiting : sentence != nil ? .dictation : .request)
+                follower.hint = Whisper.hint(spelling?.words ?? [])
                 self.follower = follower; input = continuation
                 reader = Task.detached { [weak self] in
                     do {

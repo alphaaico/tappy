@@ -148,7 +148,9 @@ final class VoiceTest: ObservableObject {
 extension Checks {
     static func voiceTest(_ folder: URL, out: URL) async throws {
         let tappy = Operator.shared
-        try await Parakeet.shared.prepare(download: false); try await Engine.shared.wake()
+        // Only the recordings are heard, never the room.
+        tappy.mayWait = false
+        try await Parakeet.shared.prepare(download: false); try await Engine.shared.wake(); await Whisper.shared.prepare()
         var rows: [[String: Any]] = []
         for phrase in Phrase.all {
             let url = folder.appendingPathComponent(phrase.file)
@@ -159,17 +161,18 @@ extension Checks {
             // The last moment with a voice in it.
             let step = 800, levels = stride(from: 0, to: max(1, samples.count - step), by: step).map { at in 20 * log10(max(3e-5, sqrt(samples[at..<min(samples.count, at + step)].reduce(Float(0)) { $0 + $1 * $1 } / Float(step)))) }
             let floor = levels.sorted()[levels.count / 5], voiced = levels.lastIndex { $0 > max(floor + 9, -58) } ?? 0, lastVoice = Double((voiced + 1) * step) / 16000
+            let firstVoice = Double((levels.firstIndex { $0 > max(floor + 12, -52) } ?? 0) * step) / 16000
             row["room"] = Double(floor); row["voice"] = Double(levels.max() ?? -90)
             var began = Date(); row["parakeet"] = try await Parakeet.shared.read(samples); row["parakeetTook"] = Date().timeIntervalSince(began)
             // The same way the microphone goes.
             var woke = false, got: String?
-            tappy.voice.cancel(); tappy.voice.source = file; tappy.voice.spelling = Memory.shared.spelling
+            tappy.voice.source = file; tappy.voice.cancel(); tappy.voice.spelling = Memory.shared.spelling
             began = Date()
             if [.open, .room].contains(phrase.kind) { try await tappy.voice.start(hints: [], patience: 12) { got = $0 } }
-            else { try await tappy.voice.wait(hints: [], woken: { woke = true; return true }, done: { got = $0 }) }
+            else { try await tappy.voice.wait(hints: [], woken: { woke = true; row["wokeAfter"] = Date().timeIntervalSince(began) - firstVoice; return true }, done: { got = $0 }) }
             while got == nil, Date().timeIntervalSince(began) < Double(samples.count) / 16000 + 9 { await Hands.pause(40) }
             row["woke"] = woke; row["heard"] = got ?? ""; row["wait"] = got == nil ? -1 : Date().timeIntervalSince(began) - lastVoice
-            tappy.voice.cancel(); tappy.voice.source = nil
+            tappy.voice.cancel()
             row["does"] = await tappy.wouldDo(got ?? "", named: woke)
             rows.append(row); print("\(phrase.id) of \(Phrase.all.count)")
         }

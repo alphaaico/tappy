@@ -81,11 +81,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // macOS only passes on key presses once Accessibility is on.
         Access.shared.$control.removeDuplicates().dropFirst().sink { [weak self] on in if on { DispatchQueue.main.async { self?.watchHands() } } }.store(in: &following)
         Hands.passThrough = { [weak self] on in self?.bar.ignoresMouseEvents = on }
-        tappy.objectWillChange.merge(with: tappy.voice.objectWillChange).debounce(for: .milliseconds(150), scheduler: DispatchQueue.main).sink { [weak self] in self?.tidy() }.store(in: &following)
+        tappy.objectWillChange.merge(with: tappy.voice.objectWillChange, Startup.shared.objectWillChange).debounce(for: .milliseconds(150), scheduler: DispatchQueue.main).sink { [weak self] in self?.tidy() }.store(in: &following)
         tappy.willAct = { [weak self] in self?.letGo() }
         Engine.shared.refresh(); Access.shared.check()
-        if Engine.shared.phase == .asleep { Task { try? await Engine.shared.wake() } }
+        var parts = Set<Startup.Part>()
+        if Engine.shared.phase == .asleep { parts.insert(.model); if Whisper.on, Whisper.installed { parts.insert(.whisper) } }
+        if Parakeet.chosen, Parakeet.installed { parts.insert(.ears) }
+        Startup.shared.begin(parts)
+        if Engine.shared.phase == .asleep { Task { try? await Engine.shared.wake() }; Task { await Whisper.shared.prepare(); Startup.shared.finish(.whisper) } }
         Task {
+            defer { Startup.shared.finish(.ears) }
             // Apple's recognizer listens until Parakeet is ready.
             if Parakeet.chosen, Parakeet.suits(await Voice.locale()) {
                 do { try await Parakeet.shared.prepare(download: Engine.shared.phase != .missing) } catch { Log.write("Parakeet: \(error.localizedDescription)") }
@@ -122,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.tappy.mayWait = on && !AppDelegate.locked } }
         }
         tappy.voice.$standby.combineLatest(tappy.voice.$listening).receive(on: DispatchQueue.main).sink { [weak self] waiting, _ in
-            self?.status.button?.toolTip = waiting ? "Tappy is waiting for “Hey Tappy”" : "Tappy"
+            self?.status.button?.toolTip = Startup.shared.active ? "Tappy is starting" : waiting ? "Tappy is waiting for “Hey Tappy”" : "Tappy"
         }.store(in: &following)
     }
     private static var locked: Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
@@ -227,12 +232,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func tidy() {
         let resting: Double?
         switch tappy.mode {
-        case .idle: resting = tappy.voice.listening || tappy.followingUp ? nil : 4
+        case .idle: resting = tappy.voice.listening || tappy.followingUp || Startup.shared.active ? nil : 4
         case .answer(let said, let worked): resting = BarView.isShort(said, worked) ? 2.5 : max(7, Double(said.count) / 12)
         default: resting = nil
         }
         HotKey.shared.watchEscape(tappy.busy || tappy.voice.listening && !(tappy.followingUp && tappy.voice.words.isEmpty))
-        let state = "\(tappy.mode) \(tappy.voice.listening) \(tappy.followingUp)"
+        let state = "\(tappy.mode) \(tappy.voice.listening) \(tappy.followingUp) \(Startup.shared.active)"
         guard state != lastState else { return }
         lastState = state
         hiding?.cancel()

@@ -50,6 +50,14 @@ enum Wake {
                 .replacingOccurrences(of: "^(?:tai|taip|tie|typ)\\b,?(?=\\s)", with: "type", options: [.regularExpression, .caseInsensitive])
         }
     }
+    /// Worth a second look: something near the name in the first few words, or a
+    /// request with nothing in front, as when the name was swallowed. Only
+    /// decides whether Whisper is asked.
+    static func mayBe(_ heard: String) -> Bool {
+        let plain = Memory.plainName(heard)
+        return plain.replacingOccurrences(of: " ", with: "").range(of: "^.{0,7}[aeiouy](?:p|b|f|tt|ck)+(?:[aeiy]|$)", options: .regularExpression) != nil || Conversation.looksLikeRequest(heard)
+    }
+    static func saysName(_ heard: String) -> Bool { heard.range(of: "\\btapp?(?:y|ie|i)\\b", options: [.regularExpression, .caseInsensitive]) != nil }
     static func isStop(_ words: String) -> Bool {
         Memory.plainName(words).range(of: "^(please )?(stop|cancel|never ?mind|forget it|be quiet|quiet|shut up)( it| that| now| please| tappy| listening| talking| typing)*$", options: .regularExpression) != nil
     }

@@ -36,8 +36,8 @@ You say the name once. After that, keep talking until you've been quiet for 90 s
 
 - A Mac with Apple silicon
 - macOS 26 or later
-- About 5 GB of free disk space
-- 16 GB of memory or more is recommended. Tappy uses about 3.6 GB while the model is loaded. It has only been tested on an M5 with 32 GB.
+- About 7 GB of free disk space
+- 16 GB of memory or more is recommended. Tappy uses about 5.6 GB while its models are loaded. It has only been tested on an M5 with 32 GB.
 - [Xcode](https://apps.apple.com/app/xcode/id497799835) from the App Store. The Command Line Tools alone aren't enough. Open it once after installing.
 - [uv](https://docs.astral.sh/uv/), which sets up the model engine: `brew install uv`
 
@@ -57,7 +57,7 @@ cd tappy && ./scripts/build.sh --install
 open /Applications/Tappy.app
 ```
 
-The first start walks you through the permissions and downloads about 4 GB, once: the model (3 GB), its engine and English speech recognition (0.45 GB).
+The first start walks you through the permissions and downloads about 5.6 GB, once: the model (3 GB), its engine, and speech recognition (Parakeet, 0.45 GB, and Whisper, 1.6 GB).
 
 To update, quit Tappy, then run `git pull` and `./scripts/build.sh --install` again. The install step replaces `/Applications/Tappy.app` and leaves your details alone.
 

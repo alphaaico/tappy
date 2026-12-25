@@ -80,7 +80,22 @@ final class Engine: ObservableObject {
                     try await run(Self.folder.appendingPathComponent("engine/bin/hf").path,
                                   ["download", model.repo, "--revision", model.revision, "--local-dir", folder.path])
                 }
+                if Whisper.on, !Whisper.installed {
+                    // Tappy works without it, so a failed download here ends nothing.
+                    phase = .installing("Downloading Whisper", 0)
+                    let progress = Task { [weak self] in
+                        while !Task.isCancelled {
+                            let done = await Task.detached { Self.size(Whisper.folder) }.value
+                            guard !Task.isCancelled else { return }
+                            self?.phase = .installing("Downloading Whisper", min(0.99, Double(done) / Double(Whisper.bytes)))
+                            try? await Task.sleep(for: .seconds(1))
+                        }
+                    }
+                    do { try await run(Self.folder.appendingPathComponent("engine/bin/hf").path, ["download", Whisper.repo, "--local-dir", Whisper.folder.path]) } catch { Log.write("Whisper: \(error.localizedDescription)") }
+                    progress.cancel()
+                }
                 phase = .asleep
+                Task { await Whisper.shared.prepare() }
                 try await wake()
             } catch {
                 phase = .failed("Setup didn’t finish. Check your connection and try again.")
@@ -123,7 +138,7 @@ final class Engine: ObservableObject {
         defer { starting = nil }
         do { try await task.value } catch {
             stop()
-            phase = .failed("The local model couldn’t start.")
+            phase = .failed("The local model couldn’t start."); Startup.shared.finish(.model)
             throw error
         }
     }
@@ -164,7 +179,7 @@ final class Engine: ObservableObject {
                let health = try? JSONSerialization.jsonObject(with: data) as? [String: Any], health["model_ready"] as? Bool == true {
                 phase = .ready
                 // Reads the instructions once now, so the first request is quick.
-                Task { await warm() }
+                Task { await warm(); Startup.shared.finish(.model) }
                 return
             }
             try await Task.sleep(for: .milliseconds(250))
@@ -190,7 +205,7 @@ final class Engine: ObservableObject {
     func makeRoom(busy: Bool) {
         guard phase == .ready, !busy else { return }
         Log.write("the Mac is short of memory, so the model was unloaded")
-        stop()
+        stop(); Task { await Whisper.shared.stop() }
     }
 
     /// Stays loaded unless the user chose to give the memory back after a while.
@@ -200,7 +215,7 @@ final class Engine: ObservableObject {
         guard minutes > 0 else { return }
         idle = Task { [weak self] in
             try? await Task.sleep(for: .seconds(minutes * 60))
-            if !Task.isCancelled { self?.stop() }
+            if !Task.isCancelled { self?.stop(); await Whisper.shared.stop() }
         }
     }
 

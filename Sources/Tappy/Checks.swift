@@ -124,6 +124,9 @@ enum Checks {
         }
         expect(Wake.withoutName("E, open OneNote") == "open OneNote" && Wake.withoutName("Email Sam") == "Email Sam", "a leftover sound of the name goes")
         expect(Operator.asOrder("asked ChatGPT to plan a weekend") == "ask ChatGPT to plan a weekend" && Operator.asOrder("asked him yesterday") == "asked him yesterday", "“ask” heard as “asked”")
+        for heard in ["Hit happy, open notes.", "Ate happy.", "Yet happy, send", "Hita P.", "He type in.", "He type in. Right here.", "Hey Tabby", "Open notes and write."] { expect(Wake.mayBe(heard), "“\(heard)” is worth a second look") }
+        for heard in ["I don't know if you guys have", "We should leave now", "The weather is nice today"] { expect(!Wake.mayBe(heard), "“\(heard)” isn’t") }
+        expect(!Whisper.hint(["Kubernetes"]).contains("Hey") && Whisper.hint(["Kubernetes"]).contains("Kubernetes"), "the hint never says “Hey Tappy”")
         // Ordinary writing must come through untouched.
         let plain = try! String(contentsOfFile: CommandLine.arguments.firstIndex(of: "--text").map { CommandLine.arguments[$0 + 1] } ?? "README.md", encoding: .utf8)
         var touched: [String] = []
@@ -917,7 +920,8 @@ print("     the real cursor \(NSEvent.mouseLocation == mouse ? "didn’t move" :
                 tappy.preview(mode, approval, name == "working" ? "Fill this form for me, but use Mumbai as the city" : "")
                 for night in [false, true] { try await shoot(BarView(), CGSize(width: bar.width, height: height), "\(folder)/\(tone)-bar-\(name)-\(night ? "night" : "day").png", night: night) }
             }
-            tappy.preview(.idle, nil)
+            tappy.preview(.idle, nil); Startup.shared.pretend(true)
+            try await shoot(BarView(), bar, "\(folder)/\(tone)-bar-starting-day.png"); Startup.shared.pretend(false)
         }
         exit(0)
     }

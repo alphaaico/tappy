@@ -245,7 +245,7 @@ enum MacCases {
         // The window comes first: made later, it misses clicks.
         let mac = TestMac(), tappy = Operator.shared
         Speech.shared.silent = true
-        if Parakeet.chosen { try await Parakeet.shared.prepare(download: false) }
+        if Parakeet.chosen { try await Parakeet.shared.prepare(download: false); await Whisper.shared.prepare() }
         let saved = Memory.shared.store
         Memory.shared.store = Memory.Store(facts: [Fact(label: "Name", value: "Asha Rao"), Fact(label: "Email", value: "asha.rao@example.com"), Fact(label: "Phone", value: "+91 90000 12345"), Fact(label: "Company", value: "Northwind Labs"), Fact(label: "City", value: "Pune")],
                                            people: [Person(name: "Priya Nair", email: "priya@example.com", phone: "+91 90000 55555"), Person(name: "Sam Okafor", email: "sam@example.com", phone: "")], history: [])

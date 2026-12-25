@@ -84,7 +84,7 @@ final class Conversation: ObservableObject {
     }
     /// Begins like something one asks a computer. Only decides whether the bar
     /// shows the words while they're being said.
-    static func looksLikeRequest(_ words: String) -> Bool {
+    nonisolated static func looksLikeRequest(_ words: String) -> Bool {
         Memory.plainName(words).range(of: "^((ok|okay|and|now|then|also|no|actually|please|can you|could you|hey|tappy|happy|i need you to|i want you to) )*(open|close|quit|play|pause|stop|next|send|message|text|whatsapp|tell|reply|email|mail|write|type|dictate|draft|add|make|change|delete|remove|search|google|find|look|show|scroll|click|press|tap|go|switch|turn|set|volume|mute|fill|read|summari[sz]e|translate|copy|paste|undo|save|start|launch|ask|remember|what|when|how|who|where|why)\\b", options: .regularExpression) != nil
     }
     /// “Thanks” after an answer closes the microphone. It isn't a request.
