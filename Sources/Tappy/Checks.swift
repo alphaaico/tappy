@@ -913,7 +913,7 @@ print("     the real cursor \(NSEvent.mouseLocation == mouse ? "didn’t move" :
         }
         exit(0)
     }
-    private static func shoot(_ view: some View, _ size: CGSize, _ path: String, night: Bool = false) async throws {
+    static func shoot(_ view: some View, _ size: CGSize, _ path: String, night: Bool = false) async throws {
         // A stand-in desktop with some detail, so the glass has something to bend.
         // “--plain” leaves the detail out, for pictures in the README.
         let plain = CommandLine.arguments.contains("--plain")

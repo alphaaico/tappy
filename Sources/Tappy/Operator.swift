@@ -439,6 +439,20 @@ final class Operator: ObservableObject {
         return false
     }
 
+    /// What a request would lead to, without doing any of it. For the voice test.
+    func wouldDo(_ heard: String, named: Bool) async -> String {
+        let words = Quick.likedSongs(Mail.spoken(Self.tidy(heard)))
+        if words.isEmpty { return "nothing" }
+        if !named, !(await engine.isForTappy(words, after: "open Notes\nTappy: Notes is open.")) { return "leaves it alone" }
+        if let job = Errand.read(words, here: false) { return "message to \(job.to): \(job.text)" }
+        var state = ScreenState(); state.appName = "Notes"; state.bundleID = "com.apple.Notes"; state.window = "Notes"
+        if let action = Quick.match(words, in: state) { return action.summary }
+        if Reply.read(words) != nil { return "writes a reply" }
+        let list = await jobs(in: words)
+        if list.count > 1 { return "jobs: " + list.joined(separator: " | ") }
+        guard let reply = try? await engine.decide(user: prompt(words, state, []), image: nil, hasControls: false), let action = Action(json: reply) else { return "can’t tell" }
+        return action.summary
+    }
     /// Shows a state for the design pictures.
     func preview(_ mode: Mode, _ approval: Approval?, _ request: String = "") { self.request = request; self.mode = mode; self.approval = approval }
 

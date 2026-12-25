@@ -40,6 +40,8 @@ MainActor.assumeIsolated {
                 case "see": await Checks.see(option("--app") ?? "")
                 case "looks": await Checks.looks(option("--app") ?? "", option("--say") ?? "", option("--icons"))
                 case "do": await Checks.real(option("--app") ?? "", option("--say") ?? "", restart: CommandLine.arguments.contains("--restart"))
+                case "voicepage": try await Parakeet.shared.prepare(download: false); try await Checks.voicePage(URL(fileURLWithPath: option("--from") ?? "")) // needs --clips, a scratch folder
+                case "voicetest": try await Checks.voiceTest(option("--clips").map { URL(fileURLWithPath: $0) } ?? VoiceTest.clips, out: URL(fileURLWithPath: option("--out") ?? "/dev/stdout"))
                 case "room": try await WakeChecks.room()
                 case "writehere": try await WakeChecks.writeHere(option("--app") ?? "")
                 case "notes": try await Checks.notes()
@@ -169,6 +171,7 @@ MainActor.assumeIsolated {
         }
         app.run()
     }
+    if arguments.contains("--voice-test") { VoiceTest.open(app); app.run() }
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)
