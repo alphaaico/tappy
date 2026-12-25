@@ -942,7 +942,7 @@ print("     the real cursor \(NSEvent.mouseLocation == mouse ? "didn’t move" :
             try await shoot(YouPage(shown: MacCases.folk.people.count > 3 ? Memory.shared.store.people[3].id : nil).background(.white), CGSize(width: 780, height: 800), "\(folder)/\(tone)-People.png")
             Access.shared.control = false
             try await shoot(MainView(page: .home), wide, "\(folder)/\(tone)-Setup.png")
-            try await shoot(AccessHelperView(), CGSize(width: 522, height: 144), "\(folder)/\(tone)-helper.png")
+            try await shoot(AccessHelperView(), CGSize(width: 696, height: 150), "\(folder)/\(tone)-helper.png")
             for (name, mode, approval, height) in [
                 ("idle", Operator.Mode.idle, nil, bar.height), ("working", .working("Filling 5 fields"), nil, bar.height),
                 ("answer", .answer("The workshop is on **14 March** in Pune. Sign-up closes a week before.", true), nil, 160),

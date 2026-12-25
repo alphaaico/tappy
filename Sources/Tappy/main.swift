@@ -40,6 +40,7 @@ MainActor.assumeIsolated {
                 case "see": await Checks.see(option("--app") ?? "")
                 case "looks": await Checks.looks(option("--app") ?? "", option("--say") ?? "", option("--icons"))
                 case "do": await Checks.real(option("--app") ?? "", option("--say") ?? "", restart: CommandLine.arguments.contains("--restart"))
+                case "restart": _ = NSApplication.shared; AccessHelper.restart(); exit(1)
                 case "outline":
                     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: option("--app") ?? "").first else { exit(1) }
                     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-b", option("--app")!]; try? p.run(); p.waitUntilExit(); await Hands.pause(900)

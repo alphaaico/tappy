@@ -20,6 +20,15 @@ enum AccessHelper {
         panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2, y: area.minY + 12))
         panel.orderFrontRegardless()
     }
+    /// A running app can go on being told no after it was allowed. A new start asks again.
+    static func restart() {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Waits until this one is gone, so there are never two.
+        p.arguments = ["-c", "for i in $(seq 100); do kill -0 \"$1\" 2>/dev/null || break; sleep 0.1; done; exec /usr/bin/open \"$2\"", "sh", "\(getpid())", Bundle.main.bundlePath]
+        guard (try? p.run()) != nil else { return }
+        Log.write("restarted, because macOS still said Tappy may not use other apps")
+        NSApp.terminate(nil)
+    }
     static func hide() { panel?.orderOut(nil) }
 }
 
@@ -39,13 +48,14 @@ struct AccessHelperView: View {
                 Badge(size: 58).onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }.help("Drag into the list").accessibilityLabel("Tappy app, drag into the list")
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Press + under the list and pick Tappy").font(.system(size: 15, weight: .semibold))
-                    Text("Choose Apps: add your apps with + and set each to Always. Override: Tappy can use every app.").font(.system(size: 13)).foregroundStyle(Look.text2)
+                    Text("Already in the list? Then nothing is left to do there. Press Restart Tappy.").font(.system(size: 13)).foregroundStyle(Look.text2)
                 }
             }
             Spacer(minLength: 4)
+            if !access.control { Button("Restart Tappy", action: AccessHelper.restart).buttonStyle(MainButton()) }
             Button(access.control ? "Done" : "Close", action: close).buttonStyle(MainButton(quiet: !access.control, onPage: true))
         }
-        .foregroundStyle(Look.ink).padding(.horizontal, 18).frame(width: 520, height: 96)
+        .foregroundStyle(Look.ink).padding(.horizontal, 18).frame(width: access.control ? 520 : 640, height: 96).frame(width: 640)
         .floating(28).padding(26)
         .onReceive(timer) { _ in access.check() }
     }

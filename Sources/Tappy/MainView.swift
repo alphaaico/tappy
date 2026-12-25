@@ -140,7 +140,7 @@ final class Access: ObservableObject {
     func check() {
         if frozen { return }
         let now = (AXIsProcessTrusted(), AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, CGPreflightScreenCaptureAccess(), CNContactStore.authorizationStatus(for: .contacts) == .authorized)
-        if now.0 != control { control = now.0 }
+        if now.0 != control { control = now.0; Log.write("macOS says Tappy \(control ? "may" : "may not") use other apps") }
         if now.1 != microphone { microphone = now.1 }
         if now.2 != picture { picture = now.2 }
         if now.3 != contacts { contacts = now.3 }
@@ -178,7 +178,7 @@ struct AccessRows: View {
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     var body: some View {
         VStack(spacing: 0) {
-            row("Click and type", "Opens the macOS page. Press + there and pick Tappy.", access.control, access.askControl)
+            row("Click and type", "Opens the macOS page. Press + there and pick Tappy. Already there? Restart Tappy.", access.control, access.askControl)
             Line()
             row("Hear you", "Speech becomes text on this Mac.", access.microphone, access.askMicrophone)
             if optional {
