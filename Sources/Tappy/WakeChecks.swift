@@ -651,6 +651,8 @@ enum WakeChecks {
         tappy.stop()
         }
         if half == nil || half == "gap" {
+        // The short wait was for the part above.
+        Conversation.testWindow = nil
         await ready("Desktop"); try await say("Hey Tappy, open the calendar.", then: "Open notes.", gap: 70000)
         let paused = Date()
         let clip = tappy.voice.source.map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0
