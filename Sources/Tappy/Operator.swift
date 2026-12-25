@@ -380,6 +380,8 @@ final class Operator: ObservableObject {
     static func asOrder(_ words: String) -> String {
         words.replacingOccurrences(of: "^(\\W*(?:(?:can|could) you |please |and |then |now |okay,? |ok,? )*)(?:right|rite)(?=,? (?:here|down|in|on|a|an|the|this|that|to|my|me|some|about|hello)\\b)(?! (?:here|now|away|there)[?!.]*$)(?! (?:on|in) (?:time|front)\\b)", with: "$1write", options: [.regularExpression, .caseInsensitive])
             .replacingOccurrences(of: "^write", with: "Write", options: .regularExpression)
+            // “ask ChatGPT to …” runs together.
+            .replacingOccurrences(of: "^asked(?= \\S+(?: \\S+)? (?:to|for|about|what|how|why|if)\\b)", with: "ask", options: [.regularExpression, .caseInsensitive])
     }
     /// Leaves out “um” and words said twice by accident.
     static func tidy(_ words: String) -> String {

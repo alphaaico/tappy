@@ -16,6 +16,10 @@ enum Wake {
     /// waiting, that counts only as the start of a sentence with a request after.
     /// Spoken softly it can be “Hey, Tati”, “K Tati” or “KTAP”.
     private static let accented = "(?:^|[.!?]\\s*)(?:(?:hey|hay|eat|heat|it|heed|hate)[,.!\\s]+(?:happy|tapp?[iy]|tabb?[iy]|tabby|tac?k(?:y|i|ie)|tat+(?:i|y|ie))|k[\\s-]*ta(?:p{0,3}|p+[iy]|t+(?:i|y|ie)))[,.!?;:\\s]+(?=(?:(?:can|could|will|would) you|please|i need you|i want you|open|type|write|send|email|message|ask|search|play|pause|close|start|show)\\b)"
+    /// How it comes out for the user who recorded the voice test: “Hit happy”,
+    /// “Ate happy”, “Yet happy”, “Hit App E”, “Hita P”. Only at the start of a
+    /// sentence, with a pause and then a request behind it.
+    private static let slurred = "(?:^|[.!?]\\s*)(?:hey|hay|he|hit|eat|ate|eight|it|heat|heed|hate|yet|get)[,.!\\s]*(?:t?happy|t?app?[iy]|a?\\s?app?[\\s-]?(?:e|p|y|ie)|a\\s?p|tapp?[iy]|tabb?[iy])[,.!?;:]+\\s*(?=(?:(?:can|could|will|would) you|please|i need you|i want you|open|type|write|right here|send|email|message|ask|search|play|pause|close|start|show|tell|draft|reply|scroll|go to|call|stop)\\b)"
     /// The name and nothing else, then silence. With no other words to go by,
     /// anything that sounds close counts: some voices come out as “Heat, happy”.
     static func isAlone(_ heard: String) -> Bool {
@@ -29,14 +33,16 @@ enum Wake {
     /// Drops the name from the front of something said to Tappy, however it was heard.
     static func withoutName(_ heard: String) -> String {
         let pattern = "^\\W*(?:(?:hey|hay|hi|ok|okay|eat|heat|it|heed|hate|he|at|head)[,.!\\s]+(?:happy(?!\\s+(?:birthday|new|diwali|holi|eid|christmas|anniversary|holidays|to|with|about|that|hour))|t[aeo]?p{1,5}(?:y|ie|i|ey|ee)|tabb?(?:y|i|ie)|taffy)|tappy)\\b[,.!?;:\\s]*"
-        guard let match = heard.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return heard }
+        // Woken halfway through the name, its last sound is left: “E, open Notes”.
+        guard let match = heard.range(of: pattern, options: [.regularExpression, .caseInsensitive]) ?? heard.range(of: slurred, options: [.regularExpression, .caseInsensitive, .anchored])
+            ?? heard.range(of: "^\\W*(?:e|ee|y)[,.]\\s+(?=[a-z])", options: [.regularExpression, .caseInsensitive]) else { return heard }
         return String(heard[match.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// What follows the last “Hey Tappy”, or nil if nobody said it.
     static func command(in heard: String) -> String? {
         var end: String.Index?, from = heard.startIndex
-        while let match = heard.range(of: "(?:\(name)|\(nearly)|\(accented)|\(bare))", options: [.regularExpression, .caseInsensitive], range: from..<heard.endIndex) { end = match.upperBound; from = match.upperBound }
+        while let match = heard.range(of: "(?:\(name)|\(nearly)|\(accented)|\(slurred)|\(bare))", options: [.regularExpression, .caseInsensitive], range: from..<heard.endIndex) { end = match.upperBound; from = match.upperBound }
         return end.map { end in
             // Right after the name, “type I …” and “type …” lose their p.
             String(heard[end...]).trimmingCharacters(in: .whitespacesAndNewlines)

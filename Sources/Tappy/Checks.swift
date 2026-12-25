@@ -116,6 +116,14 @@ enum Checks {
         for (heard, right) in [("Eat happy, can you open Spotify?", "can you open Spotify?"), ("It happy, open Mail.", "open Mail."), ("Heat, happy. Play music", "Play music"), ("make it happy, open the window", nil), ("I was happy to help", nil), ("eat happy meals", nil), ("Hey happy to see you", nil)] as [(String, String?)] {
             let got = Wake.command(in: heard); expect(got == right, "waiting, “\(heard)” → \(right ?? "nothing") (got \(got ?? "nothing"))")
         }
+        for heard in ["Hit happy, open notes.", "Ate happy. Tell Priya on WhatsApp.", "Yet happy, send a message to Priya", "Get happy. Send a message to Priya", "Hita P. Open notes and write", "Hit App E, open OneNote", "Hit Appy, open notes."] {
+            expect(Wake.command(in: heard) != nil, "wakes to “\(heard)”"); expect(Wake.withoutName(heard).range(of: "^(open|tell|send)", options: [.regularExpression, .caseInsensitive]) != nil, "“\(heard)” without the name")
+        }
+        for heard in ["Are you happy? Send me the notes.", "He's happy, open the door for him", "It's a happy day, play some music", "Get happy people to write the review", "Hit the tape and open the parcel", "Yes, happy to send a message", "I ate happily and then opened my laptop", "He typed in the wrong password, can you check", "Hey Abby, send me the file", "Hey Teddy, open the box", "I was so happy. Send my love", "We ate. Happy, open and calm"] {
+            expect(Wake.command(in: heard) == nil, "“\(heard)” wakes nobody")
+        }
+        expect(Wake.withoutName("E, open OneNote") == "open OneNote" && Wake.withoutName("Email Sam") == "Email Sam", "a leftover sound of the name goes")
+        expect(Operator.asOrder("asked ChatGPT to plan a weekend") == "ask ChatGPT to plan a weekend" && Operator.asOrder("asked him yesterday") == "asked him yesterday", "“ask” heard as “asked”")
         // Ordinary writing must come through untouched.
         let plain = try! String(contentsOfFile: CommandLine.arguments.firstIndex(of: "--text").map { CommandLine.arguments[$0 + 1] } ?? "README.md", encoding: .utf8)
         var touched: [String] = []

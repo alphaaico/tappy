@@ -37,7 +37,7 @@ struct Spelling {
 
     /// Apps whose names no recognizer gets right every time.
     static let apps = [Term(word: "WhatsApp", heard: "what's app, what’s app, whats up app, what's happen, hearts app, vhearts app, vhats app, vats app, vhats up, vharts app, vhartz app, vhartzapp, varts app, wats app"),
-                       Term(word: "ChatGPT", heard: "chat g p t, chatgft, chat gft, chat gbt, chad gpt, chat jpt"), Term(word: "Spotify", heard: "spot if i, spotty fy")]
+                       Term(word: "ChatGPT", heard: "chat g p t, chatgft, chat gft, chat gbt, chad gpt, char gpt, chat jpt, chargy pity, chargy pt"), Term(word: "Spotify", heard: "spot if i, spotty fy")]
 
     func fix(_ text: String) -> String {
         guard !words.isEmpty, !text.isEmpty else { return text }
