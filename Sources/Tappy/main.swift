@@ -40,6 +40,42 @@ MainActor.assumeIsolated {
                 case "see": await Checks.see(option("--app") ?? "")
                 case "looks": await Checks.looks(option("--app") ?? "", option("--say") ?? "", option("--icons"))
                 case "do": await Checks.real(option("--app") ?? "", option("--say") ?? "", restart: CommandLine.arguments.contains("--restart"))
+                case "outline":
+                    guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: option("--app") ?? "").first else { exit(1) }
+                    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-b", option("--app")!]; try? p.run(); p.waitUntilExit(); await Hands.pause(900)
+                    let state = await ScreenReader.read(app)
+                    for c in state.controls { print(c.id, c.role, c.role.contains("button") ? c.label : "\(c.label.count) letters", c.state.map { $0 ? "on" : "off" } ?? "", "x \(Int(c.frame.minX - state.windowFrame.minX)) w \(Int(c.frame.width))") }
+                    // A small question from the app itself: its words, and nothing else.
+                    if state.windowFrame.width < 420 {
+                        for line in state.lines where line.hasPrefix("text ") { print(line.prefix(300)) }
+                        var up = state.controls.first.map(\.element); while let e = up { print("in", AX.string(e, kAXRoleAttribute), AX.string(e, kAXSubroleAttribute)); up = AX.element(e, kAXParentAttribute) }
+                    }
+                    if CommandLine.arguments.contains("--cancel"), let no = Trash.question(state).flatMap({ _ in state.controls.first { $0.label == "Cancel" } }) { print("cancelled:", await AX.press(no.element)) }
+                    // Only for notes these tests made themselves.
+                    if let row = Trash.target("", in: state), let page = state.controls.first(where: { $0.role == "text area" }) {
+                        let mine = page.value.hasPrefix("Tappy"), first = page.value.split(separator: "\n").first.map(String.init) ?? ""
+                        print("chosen row \(row.id), test note open: \(mine), row begins with its first line: \(row.label.hasPrefix(first))", mine ? "| \(row.label.replacingOccurrences(of: first, with: "TITLE"))" : "")
+                        let full = AX.string(page.element, kAXValueAttribute), hit = full.range(of: "Tappy\\d+ test note", options: .regularExpression)
+                        print("before the test text: “\(hit.map { String(full[..<$0.lowerBound]) } ?? "")”", full.range(of: "^(?:make a new note|new note|note)[.]?\\s+Tappy\\d+ test note$", options: [.regularExpression, .caseInsensitive]) != nil)
+                        print("page: \(full.count) letters, \(full.split(separator: "\n").count) lines, test text at letter \(hit.map { full.distance(from: full.startIndex, to: $0.lowerBound) } ?? -1), rows naming it: \(state.controls.filter { $0.role == "row" && $0.label.contains(" test note") }.map(\.id))")
+                        // Empties a note only when it holds exactly what the tests put there.
+                        if let exact = option("--empty-if"), full == exact {
+                            _ = await AX.set(page.element, kAXFocusedAttribute, kCFBooleanTrue)
+                            try? await Hands.keys("cmd+a", in: app); await Hands.pause(300); try? await Hands.keys("delete", in: app); await Hands.pause(600)
+                            print("emptied:", AX.string(page.element, kAXValueAttribute).isEmpty)
+                        }
+                        if mine, CommandLine.arguments.contains("--menu") {
+                            func tree(_ e: AXUIElement, _ d: Int) { print(String(repeating: " ", count: d), AX.string(e, kAXRoleAttribute), AX.actions(e)); if d < 4 { AX.elements(e, kAXChildrenAttribute).forEach { tree($0, d + 1) } } }
+                            tree(row.element, 0); var up = AX.element(row.element, kAXParentAttribute)
+                            for _ in 0..<3 { if let e = up { print("up", AX.string(e, kAXRoleAttribute), AX.actions(e)); up = AX.element(e, kAXParentAttribute) } }
+                            func bar() { for m in AX.elements(AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXMenuBarAttribute)!, kAXChildrenAttribute).dropFirst(2).prefix(2) { for i in AX.elements(m, kAXChildrenAttribute).flatMap({ AX.elements($0, kAXChildrenAttribute) }) { print(AX.string(m, kAXTitleAttribute), ">", Menus.title(i), AX.number(AX.value(i, kAXEnabledAttribute)) ?? -1) } } }
+                            bar(); if let list = AX.element(row.element, kAXParentAttribute) { print("focus list:", await AX.set(list, kAXFocusedAttribute, kCFBooleanTrue)); await Hands.pause(500); bar() }
+                            print("keys allowed", Permit.keys)
+                            let items = await Menus.open(on: row.element, in: app); print("right click offers:", items.map(\.name)); try? await Hands.keys("escape", in: app) }
+                    }
+                    print("window \(Int(state.windowFrame.width)) wide; commands:", Menus.commands(of: app).map(\.name).filter { $0.localizedCaseInsensitiveContains("delete") || $0.localizedCaseInsensitiveContains("trash") })
+                    exit(0)
+                case "whole": try await Checks.whole((option("--clips") ?? "").split(separator: ",").map { URL(fileURLWithPath: String($0)) }, out: URL(fileURLWithPath: option("--out") ?? "/dev/stdout"))
                 case "voicepage": try await Parakeet.shared.prepare(download: false); try await Checks.voicePage(URL(fileURLWithPath: option("--from") ?? "")) // needs --clips, a scratch folder
                 case "voicetest": try await Checks.voiceTest(option("--clips").map { URL(fileURLWithPath: $0) } ?? VoiceTest.clips, out: URL(fileURLWithPath: option("--out") ?? "/dev/stdout"))
                 case "room": try await WakeChecks.room()

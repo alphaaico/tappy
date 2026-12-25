@@ -232,12 +232,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func tidy() {
         let resting: Double?
         switch tappy.mode {
-        case .idle: resting = tappy.voice.listening || tappy.followingUp || Startup.shared.active ? nil : 4
+        case .idle: resting = tappy.voice.listening || tappy.voice.transcribing || tappy.followingUp || Startup.shared.active ? nil : 4
         case .answer(let said, let worked): resting = BarView.isShort(said, worked) ? 2.5 : max(7, Double(said.count) / 12)
         default: resting = nil
         }
         HotKey.shared.watchEscape(tappy.busy || tappy.voice.listening && !(tappy.followingUp && tappy.voice.words.isEmpty))
-        let state = "\(tappy.mode) \(tappy.voice.listening) \(tappy.followingUp) \(Startup.shared.active)"
+        let state = "\(tappy.mode) \(tappy.voice.listening) \(tappy.voice.transcribing) \(tappy.followingUp) \(Startup.shared.active)"
         guard state != lastState else { return }
         lastState = state
         hiding?.cancel()

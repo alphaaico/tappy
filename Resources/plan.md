@@ -13,6 +13,7 @@ Examples
 - "open mail and then open notes" → ["open Mail", "open Notes"]
 - "open Notes and write a poem about rain and wind" → ["open Notes", "write a poem about rain and wind in Notes"]
 - "open Spotify and play my liked songs" → ["open Spotify", "play my liked songs in Spotify"]
+- "open Notes, create a new note with the title trip and write that we leave on Friday" → ["create a new note in Notes with the title trip saying we leave on Friday"]
 - "email Sam that the draft is ready and I'll call tomorrow" → ["email Sam that the draft is ready and I'll call tomorrow"]
 - "open Claude and ask it to compare tea and coffee" → ["ask Claude to compare tea and coffee"]
 - "message Priya that I'm late and then open the calendar" → ["message Priya that I'm late", "open the calendar"]

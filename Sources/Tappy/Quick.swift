@@ -10,9 +10,11 @@ enum Quick {
     }
     static func clean(_ request: String) -> String {
         var text = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        for pattern in ["^(hey |hi |ok |okay )?(tappy|tapi|tappi|tabby)[,. ]+", "^(can|could|would|will) you (please )?", "^please ", "[ ,]+please[.!?]?$", "[.!?]+$"] {
+        for pattern in ["^(hey |hi |ok |okay )?(tappy|tapi|tappi|tabby)[,. ]+", "^(?:now|and now|and|then|okay now|ok now),? (?=(?:delete|remove|trash)\\b)", "^(can|could|would|will) you (please )?", "^please ", "^i (?:need|want|would like) you to ", "[ ,]+please[.!?]?$", "[.!?]+$"] {
             text = text.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
         }
+        // “Type, I’m on my way”: the comma is only a breath.
+        text = text.replacingOccurrences(of: "^(type|write|dictate)[,:] ", with: "$1 ", options: [.regularExpression, .caseInsensitive])
         return text.trimmingCharacters(in: .whitespaces)
     }
 
@@ -38,6 +40,8 @@ enum Quick {
         }
 
         if full("(stop|cancel|never ?mind|nothing|forget it)") != nil { return Action(name: "nothing") }
+        // The model fills an empty note with words of its own.
+        if full("(?:make|create|open|start|add)(?: me)? (?:a |an |another )?(?:(?:new|blank|empty)(?: blank| empty)? )?note(?: in (?:the )?notes?(?: app)?)?") != nil, state.bundleID != "com.microsoft.onenote.mac" { return Action(name: "note", args: ["title": "", "text": ""]) }
         // The first of these stands for a new window in a browser or Finder.
         if state.bundleID == "com.microsoft.onenote.mac", full("(?:make|create|open|start|add)(?: me)? (?:a |an )?(?:new|blank|empty)(?: blank| empty)? (?:page|note)") != nil { return Action(name: "press", args: ["keys": "cmd+n"]) }
         if !ScreenReader.isBrowser(state.bundleID), state.bundleID != "com.apple.finder", !Risk.isMail(state.bundleID), full("(?:make|create|open|start|add)(?: me)? (?:a |an )?(?:new|blank|empty)(?: blank| empty| text)? (?:file|document|doc)") != nil { return Action(name: "press", args: ["keys": "cmd+n"]) }
@@ -66,9 +70,16 @@ enum Quick {
         }
         if let m = full("(?:type|dictate) (.+)"), !low.contains(" in the "), !low.contains(" into ") { return Action(name: "dictate", args: ["text": m[1]]) }
 
+        // Deleting takes the app's own command. Clicking the thing only opens it.
+        if state.selection.isEmpty, let m = full("(?:delete|remove|trash|get rid of|throw away) (?:it|this|that|(?:this|that|the)(?: current| open| selected| new)? (?:\(Trash.kinds)))(?: (?:now|for me|too|as well))?") ?? full("(?:delete|remove|trash|get rid of) (?:the |my )?(?:\(Trash.kinds)) (?:called|named|titled|about|with the (?:name|title)) (.{2,60})") ?? full("(?:delete|remove|trash|get rid of) (?:the |my )(.{2,50}) (?:\(Trash.kinds))") {
+            let name = m.count > 1 ? m[1] : ""
+            if Trash.target(name, in: state) != nil || name.isEmpty && Trash.button(in: state) != nil { return Action(name: "delete", args: ["name": name]) }
+        }
+
         // Two requests in one sentence belong to the model.
         guard low.range(of: "\\b(and|then|after)\\b", options: .regularExpression) == nil else { return nil }
         if let m = full("(?:quit|close) (.{2,40})"), let app = Apps.find(m[1]) { return Action(name: "quit", args: ["app": app.name]) }
+        if let m = full("minimi[sz]e (?:the |my )?(.{2,40}?)(?: app| window| application)?"), let app = Apps.find(m[1]) { return Action(name: "minimize", args: ["app": app.name]) }
         // “Open YouTube in Chrome” is the site, also when there's an app.
         let web = Web.plain(text)
         if web.named, let hit = web.text.range(of: "^(?:open|launch|start|go to|show me|bring up)(?: up)? ", options: [.regularExpression, .caseInsensitive]) {

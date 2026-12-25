@@ -34,10 +34,10 @@ struct BarView: View {
     static func isShort(_ said: String, _ worked: Bool) -> Bool { worked && said.count <= 30 && !said.contains("\n") }
     /// Someone has started to say the next thing.
     /// Whatever is heard is shown, so nobody has to guess what Tappy made of it.
-    private var hearing: Bool { voice.listening && (!tappy.followingUp || voice.held || tappy.mode == .asking || !voice.words.isEmpty) }
+    private var hearing: Bool { voice.transcribing || voice.listening && (!tappy.followingUp || voice.held || tappy.mode == .asking || !voice.words.isEmpty) }
 
     /// Changes when the bar opens, closes or shows something else.
-    private var stage: String { "\(width) \(tappy.approval?.id.uuidString ?? "") \({ if case .answer(let said, _) = tappy.mode { return said }; return "" }())" }
+    private var stage: String { "\(width) \(tappy.approval?.id.uuidString ?? "") \({ if case .answer(let said, _) = tappy.mode { return said }; return "" }()) \(drawer ?? "")" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -47,6 +47,7 @@ struct BarView: View {
                 trailing
             }
             .padding(.horizontal, 7).frame(height: 52)
+            if let drawer { said(drawer).transition(.opacity) }
             if let approval = tappy.approval { ask(approval).transition(.opacity) }
             else if case .answer(let said, let worked) = tappy.mode, !hearing, !Self.isShort(said, worked) { reply(said, worked).transition(.opacity) }
         }
@@ -63,17 +64,16 @@ struct BarView: View {
     }
 
     @ViewBuilder private var middle: some View {
-        if let demo {
-            Text(demo).font(.system(size: 14.5)).lineLimit(1).truncationMode(.head)
+        if demo != nil {
+            Text("Listening").font(.system(size: 14.5)).lineLimit(1)
         } else if tappy.mode == .asking {
             Text(asking).font(.system(size: 14.5)).foregroundStyle(.white.opacity(0.92))
         } else if hearing {
-            Text(voice.words.isEmpty ? (tappy.dictating ? "Dictating. Say “stop dictation” to finish" : "Listening") : voice.words + (voice.expectsMore ? " …" : "")).font(.system(size: 14.5)).lineLimit(1).truncationMode(.head)
-                .foregroundStyle(voice.words.isEmpty ? .white.opacity(0.88) : Color.white)
+            Text(voice.transcribing ? "Transcribing" : tappy.dictating ? "Dictating. Say “stop dictation” to finish" : voice.expectsMore ? "Go on, I’m listening" : "Listening").font(.system(size: 14.5)).lineLimit(1)
         } else if case .working(let note) = tappy.mode {
-            if tappy.request.isEmpty { Text(note).font(.system(size: 14.5)).lineLimit(1) } else { both(tappy.request, note) }
+            Text(note).font(.system(size: 14.5)).lineLimit(1)
         } else if tappy.mode == .idle, let aside = tappy.aside {
-            both(aside.words, tappy.shown.note)
+            Text(tappy.shown.note).font(.system(size: aside.skipped ? 12.5 : 14.5)).lineLimit(2)
         } else if case .answer(let said, let worked) = tappy.mode, Self.isShort(said, worked) {
             Label(said, systemImage: "checkmark").font(.system(size: 14.5)).lineLimit(1)
         } else if starting {
@@ -90,12 +90,18 @@ struct BarView: View {
     }
     /// Still loading, and nothing else going on. What is said now is heard all the same.
     private var starting: Bool { startup.active && tappy.mode == .idle && !voice.listening && text.isEmpty && !typing }
-    /// The user's words, and under them what is happening with them.
-    private func both(_ words: String, _ note: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(words).font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
-            Text(note).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
-        }.accessibilityElement(children: .combine)
+    /// The user's words, in full. It opens like a drawer as they speak.
+    private var drawer: String? {
+        if demo != nil { return demo }
+        if hearing, tappy.mode != .asking { return voice.words.isEmpty ? nil : voice.words + (voice.expectsMore ? " …" : "") }
+        if case .working = tappy.mode { return tappy.request.isEmpty ? nil : tappy.request }
+        if tappy.mode == .idle, let aside = tappy.aside { return aside.words }
+        return nil
+    }
+    private func said(_ words: String) -> some View {
+        Text(words).font(.system(size: 15)).lineSpacing(3).lineLimit(hearing || demo != nil ? 8 : 4).truncationMode(hearing ? .head : .tail)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 18).padding(.trailing, 18).padding(.top, 1).padding(.bottom, 15)
     }
     private var asking: String {
         if tappy.approval?.risk.needsHand == true { return "Waiting for you" }
@@ -110,10 +116,11 @@ struct BarView: View {
     @ViewBuilder private var trailing: some View {
         if demo != nil { Wave(level: 0.6).frame(width: 84, height: 32).padding(.trailing, 10) }
         else if voice.listening { Wave(level: voice.level).frame(width: hearing && tappy.mode != .asking ? 84 : 44, height: hearing ? 32 : 22) }
+        else if voice.transcribing { Spinner() }
         else if case .working = tappy.mode { Spinner() }
         else if starting { Spinner().padding(.trailing, 14) }
         if demo != nil || starting {}
-        else if voice.listening || tappy.busy || tappy.followingUp {
+        else if voice.listening || voice.transcribing || tappy.busy || tappy.followingUp {
             Button { tappy.stop() } label: {
                 RoundedRectangle(cornerRadius: 2.5).fill(Color.white).frame(width: 12, height: 12).frame(width: 38, height: 38).background(.white.opacity(0.18), in: Circle())
             }.buttonStyle(.plain).help(tappy.followingUp ? "End the conversation (Esc)" : "Stop (Esc)").accessibilityLabel(tappy.followingUp ? "End the conversation" : "Stop")

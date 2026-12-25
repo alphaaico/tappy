@@ -61,5 +61,16 @@ the same second or two and decides. It is given a few names to expect, but never
 | With Whisper, same rules | 21 | not measured |
 | With Whisper and more rules (now) | 21 | 0 |
 
-The request stays with Parakeet. Reading it again with Whisper was tried and dropped: on the same recordings it got wrong what Parakeet had right
-(“Koa” for Goa, “note” for Notes). One person and one room, so measure your own: open Tappy with `--args --voice-test`, then run `--check voicetest`.
+### Whisper, for the request
+
+While you speak, Parakeet's words are only a preview. When you stop, Whisper reads the whole recording once, and that text is what Tappy acts on.
+`Near.swift` first silences everything much softer than the voice that said the name. Same 25 recordings, played with a news reader mixed in behind them:
+
+| Requests with every word right, of 25 | Parakeet (before) | Whisper with only the near voice (now) |
+|---|---|---|
+| Quiet room | 20 | 23 |
+| Someone 24 dB softer | 4 | 20 |
+| Someone 18 dB softer | 3 | 20 |
+| Someone 12 dB softer | 0 | 20 |
+
+The other voice was a computer voice mixed in afterwards, not a real room, and one person's recordings are a small test.

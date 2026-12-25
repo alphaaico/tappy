@@ -25,6 +25,7 @@ final class Operator: ObservableObject {
     var shown: (words: String, note: String) {
         if mode == .asking { return ("", "") }
         if voice.listening, !voice.words.isEmpty { return (voice.words + (voice.expectsMore ? " …" : ""), "") }
+        if voice.transcribing { return (voice.words, "Transcribing") }
         if case .working(let note) = mode { return (request, note) }
         if voice.listening, !followingUp || voice.held { return ("", dictating ? "Dictating. Say “stop dictation” to finish" : "Listening") }
         if let aside, mode == .idle { return (aside.words, aside.skipped ? "Not for me? Then ignore this. If it was, say “Hey Tappy” first" : "One moment") }
@@ -108,7 +109,8 @@ final class Operator: ObservableObject {
         voice.cutIn = { Speech.shared.stop() }
         Speech.shared.finished = { [weak self] in Task { try? await Task.sleep(for: .milliseconds(300)); self?.voice.forgetEcho() } }
         voice.isUrgent = { [weak self] in self?.isUrgent($0) ?? false }
-        voice.prepare = { [weak self] in self?.prepare($0) }
+        // An app nobody has heard of was probably misheard.
+        voice.looksWrong = { Apps.asked($0).map { !Apps.isKnown($0) } ?? false }
         voice.isWhole = { [weak self] in await self?.isWhole($0) ?? nil }
         // Waiting for the name must never quietly stop working.
         Task { [weak self] in
@@ -254,7 +256,6 @@ final class Operator: ObservableObject {
         // to sound like it, or talk in the room would stop a job.
         guard acted.isEmpty && Date().timeIntervalSince(first.since) < 4 || Self.continues(words) || words.split(separator: " ").count > 2 && Conversation.looksLikeRequest(words) else { return false }
         fresh = nil; carried = first.words
-        engine.forgetAhead()
         // Something half written would be left behind, so that step may finish.
         // Nothing after it starts, and nothing is sent.
         if isWriting { holding = true } else { task?.cancel() }
@@ -360,25 +361,15 @@ final class Operator: ObservableObject {
 
     private func isUrgent(_ words: String) -> Bool { Wake.isStop(words) || mode == .asking && Self.isAnswer(Wake.withoutName(words)) }
 
-    /// Thinks ahead while the silence is waited for. Opens and presses nothing.
-    private func prepare(_ heard: String) {
-        guard !busy, carried.isEmpty, teaching == nil, engine.phase == .ready else { return }
-        let words = Self.tidy(Wake.withoutName(heard))
-        guard !Conversation.wantsNew(words), !Conversation.wantsBack(words), routine(named: words) == nil, Errand.read(words, here: false) == nil, Quick.match(words, in: ScreenState()) == nil else { return }
-        Task {
-            if Self.isCompound(words) || words.split(separator: " ").count > 18 { _ = await jobs(in: words, ahead: true); return }
-            // Long writing would keep the model busy if more is said.
-            guard words.range(of: "\\b(write|draft|email|mail|reply|translate|summari[sz]e|rewrite|poem|letter|essay|explain)\\b", options: [.regularExpression, .caseInsensitive]) == nil else { return }
-            let state = await ScreenReader.read(front)
-            guard !busy, !isBlind(state), Quick.match(words, in: state) == nil, inSight(words, state) == nil, !Self.needsEyes(words) else { return }
-            engine.decideAhead(user: prompt(words, state, []), hasControls: !state.controls.isEmpty)
-        }
-    }
-
     /// “Write here …” sounds just like “right here …”. An order can't begin with
     /// the second one, so at the start it's always the first.
+    /// “Open Notes and write. Call the plumber”: a breath before the words,
+    /// not the end of a sentence.
+    static func joined(_ words: String) -> String {
+        ["write", "type", "say"].reduce(words) { $0.replacingOccurrences(of: "\\b(and|then) \($1)[.,:…]+ +(?=\\S)", with: "$1 \($1) ", options: [.regularExpression, .caseInsensitive]) }
+    }
     static func asOrder(_ words: String) -> String {
-        words.replacingOccurrences(of: "^(\\W*(?:(?:can|could) you |please |and |then |now |okay,? |ok,? )*)(?:right|rite)(?=,? (?:here|down|in|on|a|an|the|this|that|to|my|me|some|about|hello)\\b)(?! (?:here|now|away|there)[?!.]*$)(?! (?:on|in) (?:time|front)\\b)", with: "$1write", options: [.regularExpression, .caseInsensitive])
+        joined(Apps.claude(Apps.spelled(words))).replacingOccurrences(of: "^(\\W*(?:(?:can|could) you |please |and |then |now |okay,? |ok,? )*)(?:right|rite)(?=,? (?:here|down|in|on|a|an|the|this|that|to|my|me|some|about|hello)\\b)(?! (?:here|now|away|there)[?!.]*$)(?! (?:on|in) (?:time|front)\\b)", with: "$1write", options: [.regularExpression, .caseInsensitive])
             .replacingOccurrences(of: "^write", with: "Write", options: .regularExpression)
             // “ask ChatGPT to …” runs together.
             .replacingOccurrences(of: "^asked(?= \\S+(?: \\S+)? (?:to|for|about|what|how|why|if)\\b)", with: "ask", options: [.regularExpression, .caseInsensitive])
@@ -471,7 +462,7 @@ final class Operator: ObservableObject {
     func stop() {
         Pointer.hide()
         Speech.shared.stop()
-        fresh = nil; carried = ""; holding = false; isWriting = false; engine.forgetAhead()
+        fresh = nil; carried = ""; holding = false; isWriting = false; 
         voice.cancel(); followingUp = false; until = .distantPast
         task?.cancel(); task = nil
         answerApproval?(false)
@@ -769,8 +760,8 @@ final class Operator: ObservableObject {
         guard Self.faithful(jobs, to: words + " " + (talk.last.map { $0.request + " " + $0.said } ?? "")) else { Log.trace("not what was said"); return nil }
         return jobs.count > 1 || resumed && jobs.count == 1 && found.count > 1 ? jobs : nil
     }
-    private func jobs(in words: String, ahead: Bool = false) async -> [String] {
-        await engine.jobs(in: words, after: talk.last.map { "User: \($0.request.prefix(200))\nTappy: \($0.said.prefix(200))" } ?? "", done: acted.joined(separator: "\n"), ahead: ahead)
+    private func jobs(in words: String) async -> [String] {
+        await engine.jobs(in: words, after: talk.last.map { "User: \($0.request.prefix(200))\nTappy: \($0.said.prefix(200))" } ?? "", done: acted.joined(separator: "\n"))
     }
     private func inOrder(_ jobs: [String], of whole: String) async throws -> String {
         trail.append("jobs: " + jobs.joined(separator: " | "))
@@ -1312,6 +1303,85 @@ final class Operator: ObservableObject {
         return answer
     }
 
+    /// A new note, with only what the user gave for it.
+    private func note(_ action: Action) async throws -> Outcome {
+        guard let notes = Apps.find("Notes") else { throw Problem("Notes isn’t installed") }
+        if await ScreenReader.read(front).bundleID != "com.apple.Notes", let running = try await Apps.open(notes.url), fixture == nil { target = running }
+        func page() async -> (NSRunningApplication, Control)? {
+            guard let app = front else { return nil }
+            let state = await ScreenReader.read(app)
+            guard state.bundleID == "com.apple.Notes", let page = state.controls.last(where: { $0.role == "text area" }) else { return nil }
+            return (app, page)
+        }
+        func text(_ page: Control) -> String { AX.string(page.element, kAXValueAttribute).trimmingCharacters(in: .whitespacesAndNewlines) }
+        for _ in 0..<20 { if await page() != nil { break }; try Task.checkCancellation(); await Hands.pause(250) }
+        guard let app = front else { throw Problem("Notes didn’t open") }
+        try await Hands.keys("cmd+n", in: app)
+        var fresh: (NSRunningApplication, Control)?
+        for _ in 0..<16 {
+            try Task.checkCancellation(); await Hands.pause(250)
+            if let now = await page(), text(now.1).isEmpty { fresh = now; break }
+        }
+        // Without an empty page the words would land in an old note.
+        guard let (_, empty) = fresh else { throw Problem("Notes didn’t start a new note, so I wrote nothing.") }
+        let title = action.string("title"), body = action.string("text"), all = [title, body].filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !all.isEmpty else { return Outcome(note: "a new empty note is open", said: "A new note is open.", final: true) }
+        guard try await Hands.write(all, into: empty, replacing: false, in: app) else { throw Problem("the new note is open, but the words didn’t get in") }
+        await Hands.pause(200)
+        guard let now = await page(), Proof.shows(String(all.prefix(40)), among: [text(now.1)]) else { throw Problem("the new note is open, but I can’t see the words in it") }
+        return Outcome(note: "the new note holds the text", said: title.isEmpty ? "Your note is written." : "The note “\(title)” is written.", final: true)
+    }
+
+    /// Deletes one thing with the app's own command, and checks that it's gone.
+    private func delete(_ action: Action, _ state: ScreenState) async throws -> Outcome {
+        let app = try need(state), id = action.int("id") ?? 0
+        guard let thing = id > 0 ? try control(action, state) : Trash.target(action.string("name"), in: state) else {
+            guard let button = Trash.button(in: state) else { throw Problem("I can’t tell which one to delete. Choose it first, or say its name.") }
+            guard try await allow(.delete, "Press “\(button.label)”?", "In \(state.appName): \(Trash.short(state.window))") else { return Self.declined }
+            try await Hands.press(button, in: app)
+            return Outcome(note: "pressed \(button.label)", said: "", settle: 1.5)
+        }
+        guard try await allow(.delete, "Delete “\(Trash.short(thing.label))”?", "In \(state.appName)") else { return Self.declined }
+        // The list may have moved while the question was open.
+        let now = await ScreenReader.read(app)
+        guard let still = now.controls.first(where: { CFEqual($0.element, thing.element) && $0.label == thing.label }) ?? { let same = now.controls.filter { $0.label == thing.label && $0.role == thing.role }; return same.count == 1 ? same[0] : nil }() else { throw Problem("“\(Trash.short(thing.label))” isn’t there any more, so I deleted nothing.") }
+        let before = now.controls.filter { $0.label == thing.label }.count
+        // The app's own command works on what is chosen, and only while the list has the cursor.
+        var chosen = still
+        if still.state == false {
+            try await Hands.press(still, in: app); await Hands.pause(500)
+            chosen = await ScreenReader.read(app).controls.first { $0.label == thing.label && $0.state == true } ?? still
+        }
+        var done = false
+        if chosen.state == true {
+            if let list = AX.element(chosen.element, kAXParentAttribute) { _ = await AX.set(list, kAXFocusedAttribute, kCFBooleanTrue); await Hands.pause(400) }
+            let typing = Hands.editableFocus(in: app), all = await Task.detached { Menus.commands(of: app) }.value
+            if let item = all.first(where: { Trash.namesThing($0.name) }) ?? (typing ? nil : all.first { Trash.isCommand($0.name) }),
+               Trash.target("", in: await ScreenReader.read(app))?.label == thing.label { done = await AX.press(item.item) }
+        }
+        if !done {
+            let offered = await Menus.open(on: AX.elements(chosen.element, kAXChildrenAttribute).first { AX.actions($0).contains("AXShowMenu") } ?? chosen.element, in: app)
+            guard let item = offered.first(where: { Trash.isCommand($0.name) }) else {
+                if !offered.isEmpty { try? await Hands.keys("escape", in: app) }
+                throw Problem("\(state.appName) offers no Delete for this." + (offered.isEmpty ? "" : " Its menu has: \(offered.map(\.name).prefix(10).joined(separator: ", "))"))
+            }
+            _ = await AX.press(item.item)
+        }
+        var confirmed = false
+        for _ in 0..<16 {
+            await Hands.pause(250)
+            let after = await ScreenReader.read(app)
+            if let question = Trash.question(after) {
+                guard !confirmed else { continue }
+                guard let yes = question.yes else { return Outcome(note: "the app asks: \(question.says)", said: "\(state.appName) asks: \(question.says.prefix(200)) That one is for you to answer.", final: true) }
+                _ = await AX.press(yes.element); confirmed = true; continue
+            }
+            // Gone means the list is there and the thing isn't in it.
+            if after.controls.contains(where: { $0.role == thing.role }), after.controls.filter({ $0.label == thing.label }).count < before { return Outcome(note: "deleted", said: "Deleted “\(Trash.short(thing.label))”.", final: true) }
+        }
+        throw Problem("I chose Delete, but “\(Trash.short(thing.label))” is still there.")
+    }
+
     private var careful: Risk? { UserDefaults.standard.bool(forKey: "askAlways") ? .every : nil }
     private static let declined = Outcome(note: "The user said no. Choose done and say it wasn’t done.", said: "Okay, I left that alone.", final: true)
 
@@ -1584,11 +1654,11 @@ final class Operator: ObservableObject {
     }
     private func carryOut(_ action: Action, _ seen: ScreenState) async throws -> Outcome {
         var state = seen
-        if ["look", "click", "turn", "click_at", "pick", "double_click", "right_click", "type", "fill", "press", "scroll", "rewrite", "dictate", "point", "numbers"].contains(action.name), isBlind(state) {
+        if ["look", "click", "turn", "click_at", "pick", "double_click", "right_click", "delete", "menu", "type", "fill", "press", "scroll", "rewrite", "dictate", "point", "numbers"].contains(action.name), isBlind(state) {
             state = try await openEyes(state)
             if action.name == "look" { return Outcome(note: "SCREEN now shows what’s in \(state.appName). Go on with the request.") }
         }
-        if ["click", "turn", "click_at", "pick", "double_click", "right_click", "type", "fill", "press", "scroll", "rewrite", "dictate"].contains(action.name), fixture == nil || Hands.testing != nil { try await Hands.waitForUser() }
+        if ["click", "turn", "click_at", "pick", "double_click", "right_click", "delete", "menu", "type", "fill", "press", "scroll", "rewrite", "dictate"].contains(action.name), fixture == nil || Hands.testing != nil { try await Hands.waitForUser() }
         switch action.name {
         case "done", "ask":
             let text = action.string(action.name == "done" ? "say" : "question")
@@ -1599,6 +1669,8 @@ final class Operator: ObservableObject {
         case "open_app":
             if Apps.find(action.string("app")) == nil, let site = Apps.site(action.string("app")) { return try await open(site, "\(site.host() ?? "The site") is open.") }
             guard let app = Apps.find(action.string("app")) else { throw Problem("no app called “\(action.string("app"))” is installed") }
+            // Here already, for one because the request grew while it was opening.
+            if !state.windowFrame.isEmpty, Bundle(url: app.url)?.bundleIdentifier == state.bundleID, fixture != nil || NSWorkspace.shared.frontmostApplication?.bundleIdentifier == state.bundleID { return Outcome(note: "\(app.name) is in front.") }
             if let running = try await Apps.open(app.url), fixture == nil { target = running }
             return Outcome(note: "\(app.name) is in front.", settle: 3)
         case "quit":
@@ -1608,6 +1680,12 @@ final class Operator: ObservableObject {
             // A normal quit, so the app can still ask about unsaved work.
             running.terminate()
             return Outcome(note: "asked it to quit", said: "Closing \(app.name).")
+        case "minimize":
+            guard let app = Apps.find(action.string("app")), let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.standardizedFileURL == app.url.standardizedFileURL }) else {
+                return Outcome(note: "not running", said: "\(action.string("app")) isn’t open.", final: true)
+            }
+            for window in AX.elements(AXUIElementCreateApplication(running.processIdentifier), kAXWindowsAttribute) { await AX.set(window, kAXMinimizedAttribute, kCFBooleanTrue) }
+            return Outcome(note: "minimized it", said: "\(app.name) is minimized.", final: true)
         case "open_url":
             guard let url = Apps.address(action.string("url")) else { throw Problem("that isn’t a web address") }
             // A page could try to smuggle details out through an address.
@@ -1719,6 +1797,17 @@ final class Operator: ObservableObject {
             lastScroll = (Date(), way)
             try await Hands.scroll(down: way != "up", over: state)
             return Outcome(note: "scrolled", said: "", settle: 1)
+        case "delete": return try await delete(action, state)
+        case "note": return try await note(action)
+        case "menu":
+            let app = try need(state), wanted = action.string("command"), all = await Task.detached { Menus.commands(of: app) }.value
+            guard let found = Menus.named(wanted, in: all) else {
+                let words = Set(Memory.plainName(wanted).split(separator: " ")), near = all.map(\.name).filter { !words.isDisjoint(with: Memory.plainName($0).split(separator: " ")) }
+                throw Problem("\(state.appName) has no “\(wanted)” in its menus now." + (near.isEmpty ? "" : " It has: \(near.prefix(8).joined(separator: ", "))"))
+            }
+            guard try await allow(Risk.named(found.name) ?? careful, "Choose “\(found.name)”?", "In \(state.appName)") else { return Self.declined }
+            guard await AX.press(found.item) else { throw Problem("“\(found.name)” couldn’t be chosen.") }
+            return Outcome(note: "chose \(found.name)", settle: 1.5)
         case "double_click", "right_click":
             let app = try need(state), control = try control(action, state), right = action.name == "right_click"
             guard let frame = AX.frame(control.element) else { throw Problem("that control is gone") }

@@ -78,16 +78,40 @@ final class Follower: @unchecked Sendable {
     init(_ mode: Mode) { _mode = mode }
 
     private static let rate = 16000
+    private var _person: Double?
+    /// How loud the user is, from when they said the name. Softer voices are
+    /// someone else's. nil until it's known.
+    var person: Double? { get { lock.withLock { _person } } set { lock.withLock { _person = newValue } } }
+    /// Only the closest voice in this.
+    private func near(_ samples: [Float]) -> [Float] {
+        guard let voice = person ?? Near.voice(Near.levels(samples)) else { return samples }
+        return Near.only(samples, voice: voice)
+    }
+    private func read(_ samples: [Float]) async throws -> String {
+        let near = near(samples); return near.isEmpty ? "" : try await Parakeet.shared.read(near)
+    }
+    private var asked = 0
+    /// While waiting for the name with others talking, a pause is when the
+    /// closest voice stops, though the room goes on.
+    private func paused() -> Bool {
+        let levels = Near.levels(samples); guard let voice = Near.voice(levels), let last = levels.lastIndex(where: { $0 > voice - Near.range }) else { return false }
+        let still = levels.count - last
+        guard still > 10, last > asked + 15 else { return false }
+        asked = last; return true
+    }
     /// Names for Whisper to expect.
     var hint = ""
     private var tries = 0
+    private var _whole: [Float] = []
+    /// Everything said since the name, or since listening began.
+    var whole: [Float] { lock.withLock { _whole } }
     private var samples: [Float] = [], unread = 0, quiet = 0, voiced = false, unreadVoice = false, room = -50.0
 
     /// Calls `heard` with the words so far, and whether they are final.
     func run(_ stream: AsyncStream<AnalyzerInput>, heard: @escaping (String, Bool) async -> Void) async throws {
         for await input in stream {
             guard !Task.isCancelled else { return }
-            if lock.withLock({ defer { _drop = false }; return _drop }) { restart(keeping: 0) }
+            if lock.withLock({ defer { _drop = false }; if _drop { _whole = [] }; return _drop }) { restart(keeping: 0) }
             take(input.buffer)
             let mode = mode, seconds = Double(samples.count) / Double(Self.rate), still = Double(quiet) / Double(Self.rate)
             let ends = mode == .request ? 1.8 : 0.7, longest = mode == .waiting ? 6.0 : 14.0
@@ -96,28 +120,31 @@ final class Follower: @unchecked Sendable {
                 if samples.count > Self.rate * 6 / 10 { samples.removeFirst(samples.count - Self.rate * 6 / 10) }
                 unread = 0
             } else if still >= ends {
-                await heard(await named(try await Parakeet.shared.read(samples)), true); restart(keeping: 0)
+                await heard(await named(try await read(samples)), true); restart(keeping: 0)
             } else if seconds > longest {
                 // Someone keeps talking. Cut where it's quietest.
                 let cut = quietest(), tail = Array(samples[cut...])
-                await heard(await named(try await Parakeet.shared.read(Array(samples[..<cut]))), true)
-                restart(keeping: 0); samples = tail; voiced = true; unreadVoice = true; unread = tail.count
+                await heard(await named(try await read(Array(samples[..<cut]))), true)
+                restart(keeping: 0); samples = tail; voiced = true; if self.mode == .waiting { lock.withLock { _whole = tail } }; unreadVoice = true; unread = tail.count
             } else if unreadVoice, unread > Self.rate * (mode == .waiting ? 50 : 35) / 100 || still > 0.16 {
                 unread = 0; unreadVoice = false
-                let text = try await Parakeet.shared.read(samples)
-                await heard(still > 0.16 && tries < 3 ? await named(text) : text, false)
+                let text = try await read(samples)
+                await heard(tries < 4 && (still > 0.16 || mode == .waiting && paused()) ? await named(text) : text, false)
                 lock.withLock { _behind = unreadVoice }
             }
         }
-        if voiced, !Task.isCancelled { await heard(try await Parakeet.shared.read(samples), true) }
+        if voiced, !Task.isCancelled { await heard(try await read(samples), true) }
     }
 
     /// Parakeet writes the name in many ways, depending on the voice. When it
     /// may have been said, Whisper decides.
     private func named(_ text: String) async -> String {
-        guard mode == .waiting, Wake.command(in: text) == nil, Wake.mayBe(text) else { return text }
+        guard mode == .waiting, Wake.command(in: text) == nil else { return text }
+        let near = near(samples)
+        // With others talking, Parakeet may have written down only them.
+        guard Wake.mayBe(text) || near.filter({ $0 == 0 }).count > near.count / 8 || near.count < samples.count * 6 / 10 && room > -60 else { return text }
         tries += 1
-        guard let second = await Whisper.shared.read(samples, hint: hint), Wake.command(in: second) != nil || Wake.isAlone(second) && Wake.saysName(second) else { return text }
+        guard let second = await Whisper.shared.read(near, hint: hint), Wake.command(in: second) != nil || Wake.isAlone(second) && Wake.saysName(second) else { return text }
         Log.trace("Whisper heard the name: \(second.prefix(60))")
         return second
     }
@@ -128,12 +155,12 @@ final class Follower: @unchecked Sendable {
         let level = Double(20 * log10(max(3e-5, sqrt(fresh.reduce(Float(0)) { $0 + $1 * $1 } / Float(count)))))
         samples += fresh; unread += count
         room = level < room ? room * 0.7 + max(level, -75) * 0.3 : min(room + 1.5 * Double(count) / Double(Self.rate), -30)
-        if level > max(room + 9, -58) {
+        if level > max(room + 9, -58, (person ?? -200) - Near.range) {
             quiet = 0; voiced = true; unreadVoice = true
-            lock.withLock { _lastVoice = Date(); _behind = true }
-        } else { quiet += count }
+            lock.withLock { _lastVoice = Date(); _behind = true; _whole = _whole.isEmpty ? samples : _whole + fresh }
+        } else { quiet += count; lock.withLock { if !_whole.isEmpty { _whole += fresh } } }
     }
-    private func restart(keeping: Int) { samples = Array(samples.suffix(keeping)); unread = 0; quiet = 0; voiced = false; unreadVoice = false; tries = 0; lock.withLock { _behind = false } }
+    private func restart(keeping: Int) { samples = Array(samples.suffix(keeping)); unread = 0; quiet = 0; voiced = false; unreadVoice = false; tries = 0; asked = 0; lock.withLock { _behind = false; if _mode != .request { _whole = [] } } }
     private func quietest() -> Int {
         let step = Self.rate / 10, from = max(step, samples.count - Self.rate * 4)
         var best = samples.count - step, least = Float.infinity

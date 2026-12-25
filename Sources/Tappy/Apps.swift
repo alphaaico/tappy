@@ -12,7 +12,7 @@ enum Apps {
         return list
     }()
     private static let nicknames = ["vs code": "visual studio code", "vscode": "visual studio code", "settings": "system settings", "system preferences": "system settings",
-                                    "chat gpt": "chatgpt", "codex": "chatgpt", "chatgpt codex": "chatgpt", "whats app": "whatsapp", "app store": "app store"]
+                                    "chat gpt": "chatgpt", "codex": "chatgpt", "chatgpt codex": "chatgpt", "claude code": "claude", "claude desktop": "claude", "whats app": "whatsapp", "app store": "app store"]
 
     static func find(_ spoken: String) -> (name: String, url: URL)? {
         var wanted = Memory.plainName(spoken)
@@ -27,9 +27,44 @@ enum Apps {
         let words = wanted.split(separator: " ")
         let close = all.filter { app in
             let parts = Memory.plainName(app.name).split(separator: " ")
-            return words.allSatisfy(parts.contains)
+            return words.allSatisfy(parts.contains) && !isHelper(app.name)
         }
         return close.min { $0.name.count < $1.name.count }
+    }
+
+    /// Installed next to an app for its own use, never what someone asks for.
+    private static func isHelper(_ name: String) -> Bool { name.range(of: "\\b(?:url handler|helper|uninstall(?:er)?|updater)\\b", options: [.regularExpression, .caseInsensitive]) != nil }
+    /// The user's own apps, for a recognizer to expect.
+    static let names: [String] = Array(all.filter { $0.url.path.hasPrefix("/Applications/") && !$0.url.path.contains("/Utilities/") && !isHelper($0.name) }.map(\.name).prefix(45))
+
+    /// The app someone asks to open, switch to or close: “… Go to Claude Gold.”
+    static func asked(_ words: String) -> String? {
+        let pattern = "(?:^|[.!?,]\\s+|\\b(?:and|then|please|you)\\s+)(?:open|launch|start|switch to|go (?:back )?to|bring up|quit|close|minimi[sz]e)(?: up)?\\s+(?:the |my )?([^.!?,]{2,40}?)(?: app| application)?[.!?]*$"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive), let m = regex.firstMatch(in: words, range: NSRange(words.startIndex..., in: words)), let range = Range(m.range(at: 1), in: words) else { return nil }
+        let name = String(words[range])
+        return name.split(separator: " ").count > 4 || name.range(of: "^(?:it|this|that|them|here|there|this app|that app|this application|a |an |new |next |last |previous |first |tab|window|bottom|top)\\b", options: [.regularExpression, .caseInsensitive]) != nil ? nil : name
+    }
+    static func isKnown(_ name: String) -> Bool { find(name) != nil || site(name) != nil || folder(name) != nil }
+
+    /// “C-L-A-U-D-E” is Claude. Spelled out after “open”, it's the app that was
+    /// meant all along: “Let me spell it for you. C-L-A-U-D-E. Open this app.”
+    static func spelled(_ words: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}’'])(?:\\p{L}(?:[-.,]\\s?|\\s)){3,}\\p{L}(?![\\p{L}\\p{N}’'])\\.?(?=\\s|$|[,!?])") else { return words }
+        var text = words
+        for match in regex.matches(in: words, range: NSRange(words.startIndex..., in: words)).reversed() {
+            guard let range = Range(match.range, in: text) else { continue }
+            let letters = text[range].filter(\.isLetter), known = find(letters).flatMap { Memory.plainName($0.name) == letters.lowercased() ? $0.name : nil }
+            if let known, text.range(of: "\\b(?:open|launch|start|go to|switch to)\\b", options: [.regularExpression, .caseInsensitive]) != nil { return "Open \(known)." }
+            text.replaceSubrange(range, with: (known ?? (letters.count > 4 ? letters.prefix(1).uppercased() + letters.dropFirst().lowercased() : letters.uppercased())) + (match.range.upperBound == (words as NSString).length && words.hasSuffix(".") ? "." : ""))
+        }
+        return text
+    }
+    /// “Claude” is heard as “cloud” or “clawed”. Only where an app or a chatbot is meant.
+    static func claude(_ words: String) -> String {
+        let heard = "(?:cloud|clawed|claud|clawd|clod|claw|claude)"
+        return words.replacingOccurrences(of: "\\b\(heard) (?:code|coat|gold|cold|coded)\\b", with: "Claude Code", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: "\\b((?:open|launch|start|switch to|go (?:back )?to|quit|close|ask|minimi[sz]e) (?:the )?)\(heard)(?= app\\b| application\\b)", with: "$1Claude", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: "\\b((?:open|launch|switch to|go (?:back )?to|quit|ask|minimi[sz]e) )\(heard)(?=[.!?,]|$| to\\b| and\\b)", with: "$1Claude", options: [.regularExpression, .caseInsensitive])
     }
 
     /// The test Mac opens its own stand-in apps and pages here.

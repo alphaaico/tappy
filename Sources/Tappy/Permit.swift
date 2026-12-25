@@ -168,6 +168,8 @@ enum Quiet {
         return false
     }
 
+    static func showMenu(_ element: AXUIElement) async { _ = await click(element, right: true, times: 1) }
+
     private static func erase(_ count: Int, _ field: AXUIElement) async -> Bool {
         guard let ref = AX.value(field, kAXSelectedTextRangeAttribute), CFGetTypeID(ref) == AXValueGetTypeID() else { return false }
         var range = CFRange()

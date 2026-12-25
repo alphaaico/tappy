@@ -29,11 +29,11 @@ final class Voice: ObservableObject {
     var carry: ((String) -> Bool)?
     /// Asked during a pause: is the request whole? nil means it can't be told.
     var isWhole: ((String) async -> Bool?)?
+    /// True when the words name something that doesn't exist, so Whisper should
+    /// read them again.
+    var looksWrong: ((String) -> Bool)?
     /// “Stop” and a plain yes or no don't wait for a long silence.
     var isUrgent: ((String) -> Bool)?
-    /// Called once the words so far are known to be whole, while the silence
-    /// is still being waited for. Only thinking may start here.
-    var prepare: ((String) -> Void)?
     /// What Tappy is saying out loud, which the microphone hears too.
     var echo: (() -> String)?
     /// The user talks over it.
@@ -109,14 +109,15 @@ final class Voice: ObservableObject {
     private func connect(_ hints: [String]) async throws {
         session += 1
         let mine = session
-        settled = ""; guess = ""; words = ""; awake = false; ownFrom = nil; odd = 0; gate = Gate()
+        settled = ""; guess = ""; words = ""; better = nil; awake = false; ownFrom = nil; odd = 0; gate = Gate()
         if listening { gate.hold(); if let next = reply { source = next; reply = nil } }
         do {
             if Parakeet.chosen, Parakeet.suits(await Self.locale()), await Parakeet.shared.ready {
                 guard session == mine else { return }
                 let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
                 let follower = Follower(standby ? .waiting : sentence != nil ? .dictation : .request)
-                follower.hint = Whisper.hint(spelling?.words ?? [])
+                follower.hint = Whisper.hint(["Claude"] + (spelling?.words ?? []))
+                if !standby { follower.person = person }
                 self.follower = follower; input = continuation
                 reader = Task.detached { [weak self] in
                     do {
@@ -275,6 +276,7 @@ final class Voice: ObservableObject {
             Log.trace(more ? "went on talking" : "woke")
             standby = false; awake = true; listening = true; patience = 8
             gate.hold(); follower?.mode = .request
+            person = follower.flatMap { Near.voice(Near.levels($0.whole)) }; follower?.person = person
             skipped = all.split(separator: " ").count - command.split(separator: " ").count
             words = Operator.asOrder(spelling?.fix(command) ?? command)
             waitForSilence(first: command.isEmpty)
@@ -320,13 +322,16 @@ final class Voice: ObservableObject {
                     let quiet = Date().timeIntervalSince(follower?.lastVoice ?? began)
                     if !asked, !Task.isCancelled, quiet > 0.45, follower?.behind != true {
                         asked = true
-                        guard let answer = self?.judge(heard) else { known = true; continue }
                         Task { [weak self] in
+                            // Reads it now, in the silence, so that it's there when the silence is over.
+                            let mark = follower?.lastVoice, text = await self?.transcribe()
+                            defer { known = true }
+                            guard let self, follower?.lastVoice == mark else { return }
+                            let words = text ?? self.words
+                            guard let answer = self.judge(words) else { return }
                             let whole = await answer.value
-                            guard let self, self.words == heard || Memory.plainName(self.words) == Memory.plainName(heard) else { known = true; return }
-                            if whole == false { pause = max(pause, Self.patienceForMore); self.expectsMore = true }
-                            else if whole == true, !Task.isCancelled { self.prepare?(heard) }
-                            known = true
+                            guard follower?.lastVoice == mark else { return }
+                            if whole == false || Self.isUnfinished(words) { pause = max(pause, Self.patienceForMore); self.expectsMore = true }
                         }
                     }
                 } while !Task.isCancelled && Date() < longest && (follower?.behind == true || Date().timeIntervalSince(follower?.lastVoice ?? began) < pause || asked && !known)
@@ -339,6 +344,37 @@ final class Voice: ObservableObject {
             while self.held { try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return } }
             await self.end()
         }
+    }
+
+    /// The words are being read once more, after the user stopped talking.
+    @Published private(set) var transcribing = false
+    /// How loud the user was when they said the name. Kept for the conversation.
+    private(set) var person: Double?
+    /// For pictures.
+    func pretend(_ said: String, reading: Bool) { words = said; listening = !said.isEmpty && !reading; transcribing = reading; level = 0.6 }
+    /// Whisper's reading, and the last sound it covers.
+    private var better: (voice: Date, words: String)?
+
+    /// The request itself: one reading of the whole recording, made in the
+    /// silence after it. What was shown until then was only a preview.
+    private func transcribe() async -> String? {
+        guard sentence == nil, ownFrom == nil, let follower, isUrgent?(words) != true else { return nil }
+        let mark = follower.lastVoice, mine = session, sound = follower.whole
+        if let better, better.voice == mark { return better.words }
+        guard let voice = follower.person ?? Near.voice(Near.levels(sound)) else { return nil }
+        let near = Near.only(sound, voice: voice), seconds = Double(near.count) / 16000
+        guard seconds > 0.35, let text = await Whisper.shared.readAll(near, hint: follower.hint), session == mine else { return nil }
+        // More words than anyone says in that time were made up.
+        guard text.contains(where: \.isLetter), Double(text.split(separator: " ").count) < seconds * 5 + 3 else { return nil }
+        var words = put(text)
+        if let looksWrong, looksWrong(words), let again = await Whisper.shared.readAll(near, hint: Whisper.hint(["Claude", "Claude Code"] + Apps.names, most: 50)), session == mine, !looksWrong(put(again)), Apps.asked(put(again)) != nil { words = put(again) }
+        better = (mark, words)
+        Log.trace("transcribed: “\(words)”, live it was “\(self.words)”")
+        return words
+    }
+    private func put(_ text: String) -> String {
+        let raw = awake ? Wake.command(in: text) ?? Wake.withoutName(text) : text
+        return Operator.asOrder(spelling?.fix(raw) ?? raw).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The same words are only judged once, however often they're read again.
@@ -359,7 +395,7 @@ final class Voice: ObservableObject {
         Log.trace("goes on listening without a break")
         standby = false; awake = false; listening = true; self.patience = patience
         settled = ""; words = guess.trimmingCharacters(in: .whitespaces); finish = done; sentence = nil; judged = nil
-        gate.hold(); follower.mode = .request
+        gate.hold(); follower.mode = .request; follower.person = person
         waitForSilence(first: words.isEmpty)
         return true
     }
@@ -395,6 +431,11 @@ final class Voice: ObservableObject {
         _ = await reader?.value
         // Something else took over while the last words were being settled.
         guard session == mine else { return }
+        transcribing = true
+        let polished = await transcribe()
+        guard session == mine else { return }
+        transcribing = false
+        if let polished { words = polished }
         settlingSince = nil
         let text = words, done = finish
         Log.trace("stopped listening, heard “\(text)”")
@@ -412,7 +453,7 @@ final class Voice: ObservableObject {
     /// Closes everything without telling anyone.
     private func shut() {
         session += 1
-        standby = false; settlingSince = nil
+        standby = false; settlingSince = nil; transcribing = false
         closeMicrophone()
         input?.finish(); reader?.cancel()
         let analyzer = analyzer

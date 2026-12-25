@@ -1,9 +1,9 @@
 import Foundation
 
-/// OpenAI's Whisper, as a second pair of ears for “Hey Tappy”. Parakeet writes
-/// the name in many ways, depending on the voice. When it may have been said,
-/// Whisper decides. The request itself stays with Parakeet: in a test with a
-/// real voice, reading it again with Whisper made as many mistakes as it fixed.
+/// OpenAI's Whisper reads each request once, whole, after the user stops
+/// talking. What Parakeet shows meanwhile is only a preview: with someone else
+/// talking in the room it writes down them instead. Whisper also decides when
+/// “Hey Tappy” may have been said. Runs on this Mac, next to the model.
 actor Whisper {
     static let shared = Whisper()
     static let repo = "mlx-community/whisper-large-v3-turbo-asr-fp16", bytes: Int64 = 1_620_000_000
@@ -16,9 +16,9 @@ actor Whisper {
 
     /// Names to expect. Never “Hey Tappy” itself: given that, it hears it
     /// where nobody said it.
-    static func hint(_ names: [String]) -> String {
+    static func hint(_ names: [String], most: Int = 20) -> String {
         let usual = ["Tappy", "WhatsApp", "ChatGPT", "OneNote", "Zoho Mail"]
-        return (usual + names.filter { !usual.contains($0) }.prefix(20)).joined(separator: ", ") + "."
+        return (usual + names.filter { !usual.contains($0) }.prefix(most)).joined(separator: ", ") + "."
     }
 
     private var process: Process?, input: FileHandle?, output: FileHandle?
@@ -63,6 +63,22 @@ actor Whisper {
                 done.resume(returning: got)
             }
         }.isolatedJSON
+    }
+
+    /// Any length, in pieces cut where it's quiet.
+    func readAll(_ samples: [Float], hint: String) async -> String? {
+        var rest = samples[...], all: [String] = []
+        while !rest.isEmpty {
+            var end = rest.endIndex
+            if rest.count > 16000 * 27 {
+                let from = rest.startIndex + 16000 * 20, step = 1600
+                end = stride(from: from, to: from + 16000 * 6, by: step).min { a, b in rest[a..<a + step].reduce(Float(0)) { $0 + $1 * $1 } < rest[b..<b + step].reduce(Float(0)) { $0 + $1 * $1 } }! + step / 2
+            }
+            guard let text = await read(Array(rest[rest.startIndex..<end]), hint: hint, within: 5) else { return nil }
+            all.append(text); rest = rest[end...]
+            if rest.count < 6400 { break }
+        }
+        return all.joined(separator: " ")
     }
 
     /// nil when it isn't there or takes too long. Then Parakeet's words stand.

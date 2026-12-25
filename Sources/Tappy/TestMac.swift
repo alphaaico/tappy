@@ -58,6 +58,8 @@ final class TestMac: ObservableObject {
     // Settings
     @Published var dark = false
     @Published var wifi = true
+    /// Notes put aside when a new one was started.
+    var kept: [String] = []
     @Published var browser = "Safari"
     // Spotify and ChatGPT
     @Published var page = ""
@@ -163,9 +165,14 @@ final class TestMac: ObservableObject {
         log.append(name)
         switch name {
         case "cmd+a": field?.selectAll(nil)
+        case "cmd+n" where app == "Notes": newNote()
         case "cmd+f" where app == "WhatsApp": focusFirst("Search")
         default: break
         }
+    }
+    func newNote() {
+        if !note.isEmpty { kept.append(note); note = "" }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { if let page = Self.editor(self) { self.window.makeFirstResponder(page) } }
     }
     private func focusFirst(_ label: String) {
         func look(_ view: NSView) -> NSTextField? {
@@ -191,7 +198,7 @@ private struct Desk: View {
             switch mac.app {
             case "WhatsApp": whatsapp
             case "Notes":
-                Text("Notes").font(.title2)
+                HStack { Text("Notes").font(.title2); Button("New Note") { mac.newNote() } }
                 TextEditor(text: $mac.note).accessibilityLabel("Note body").border(.gray).onChange(of: mac.note) { old, new in if new.count > old.count { mac.undo("note") { mac.note = old } } }
             case "Mail": mail
             case "Shop": shop

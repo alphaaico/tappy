@@ -181,6 +181,17 @@ enum MacCases {
     ]
 
     /// Messages, after they failed for the user later that day.
+    static let notes: [Case] = {
+        let start: (TestMac) -> Void = { $0.note = "Old note" }
+        return [
+            Case(area: "Notes", app: "Notes", say: ["Make a new note"], setup: start) { m, _, _ in m.kept == ["Old note"] && m.note.isEmpty },
+            Case(area: "Notes", app: "Desktop", say: ["Create a new note with the title I'm trying to figure it out and the content for this has to be this is the first attempt."], setup: start) { m, _, _ in m.kept == ["Old note"] && has(m.note, "trying to figure it out") && has(m.note, "first attempt") },
+            Case(area: "Notes", app: "Notes", say: ["Create a note called weekend plan and write that we leave on Friday evening"], setup: start) { m, _, _ in m.kept == ["Old note"] && has(m.note, "weekend plan") && has(m.note, "Friday") },
+            Case(area: "Notes", app: "Desktop", say: ["open the notes app, create a new note and write call the plumber tomorrow"], setup: start) { m, _, _ in m.kept == ["Old note"] && has(m.note, "plumber") },
+            Case(area: "Notes", app: "Notes", say: ["Add buy milk to this note"], setup: start) { m, _, _ in m.kept.isEmpty && has(m.note, "Old note") && has(m.note, "milk") },
+            Case(area: "Notes", app: "Notes", say: ["Make a new note", "Type the train is at nine"], setup: start) { m, _, _ in m.kept == ["Old note"] && has(m.note, "train is at") && !has(m.note, "content") },
+        ]
+    }()
     static let chats: [Case] = [
         Case(area: "Chats", app: "WhatsApp", say: ["Send a message to Wiggs saying that I am sending a message using tappy."], yes: true) { m, _, q in m.sent == ["Wiggs 🌻🐢: I am sending a message using tappy"] && q.count == 1 },
         Case(area: "Chats", app: "WhatsApp", say: ["Send a message to Wix saying that I am sending a message using tappy."], yes: true) { m, _, q in m.sent.count == 1 && m.sent[0].hasPrefix("Wiggs") && q.first?.contains("Wiggs") == true },
@@ -259,7 +270,7 @@ enum MacCases {
         if only == "voice" { try await WakeChecks.wholeWay(mac) }
         if only == "behaviour" { await behaviour(mac); Memory.shared.store = saved; Checks.end("Behaviour") }
         var times: [Double] = []
-        for (index, item) in (only == "Real" ? real : only == "Look" ? looks : only == "Reply" ? replies : only == "Long" ? longs : only == "Chats" ? chats : only == "People" ? folks : only == "People+" ? folksNew : only == "People?" ? folksOther : only == "Fails" ? fails : only == "Works" ? works : only == "Hiccup" ? hiccups : only.map { $0.contains(" ") } == true ? all + fresh + looks + longs + chats + real + replies : new ? fresh : all).enumerated() where index % numbers[1] == numbers[0] - 1 && (part == nil || item.area != "Picture") && (only.map { item.say.joined(separator: " ").contains($0) || item.area == $0 } ?? true) {
+        for (index, item) in (only == "Notes" ? notes : only == "Real" ? real : only == "Look" ? looks : only == "Reply" ? replies : only == "Long" ? longs : only == "Chats" ? chats : only == "People" ? folks : only == "People+" ? folksNew : only == "People?" ? folksOther : only == "Fails" ? fails : only == "Works" ? works : only == "Hiccup" ? hiccups : only.map { $0.contains(" ") } == true ? all + fresh + looks + longs + chats + real + replies : new ? fresh : all).enumerated() where index % numbers[1] == numbers[0] - 1 && (part == nil || item.area != "Picture") && (only.map { item.say.joined(separator: " ").contains($0) || item.area == $0 } ?? true) {
             if item.area.hasPrefix("People") { Memory.shared.store = folk }
             mac.reset(); item.setup(mac); mac.show(item.app); if item.app == "Notes" { item.setup(mac) }
             tappy.forget(); Marks.clear(); defer { ScreenReader.hidden = false }
@@ -296,7 +307,7 @@ enum MacCases {
 
 extension TestMac {
     func reset() {
-        closeDetails(); page = ""; playing = "Chann"
+        closeDetails(); kept = []; page = ""; playing = "Chann"
         broken = []; once = false; trouble = ""
         log = []; find = ""; chat = "Sam Okafor"; draft = ""; sent = []; note = ""; writing = false; to = ""; subject = ""; letter = ""; mails = []; inbox = []; picture = nil
         basket = []; cookies = "?"; week = 0; dark = false; wifi = true; browser = "Safari"; url = ""; search = ""; prompt = ""; asked = []

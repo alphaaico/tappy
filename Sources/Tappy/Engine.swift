@@ -264,15 +264,10 @@ final class Engine: ObservableObject {
         return !text.lowercased().contains("no")
     }
     /// The separate jobs in one request, in order.
-    func jobs(in request: String, after last: String, done: String = "", ahead: Bool = false) async -> [String] {
+    func jobs(in request: String, after last: String, done: String = "") async -> [String] {
         let format: [String: Any] = ["type": "json_schema", "json_schema": ["name": "jobs", "schema": ["type": "object", "properties": ["jobs": ["type": "array", "minItems": 1, "maxItems": 8, "items": ["type": "string", "maxLength": 600]]], "required": ["jobs"], "additionalProperties": false]]]
         let user = (last.isEmpty ? "" : "EARLIER\n\(last)\n\n") + (done.isEmpty ? "" : "ALREADY DONE\n\(done)\n\n") + "REQUEST\n\(request)"
-        let ask = { [weak self] in await self?.short("plan.md", user, tokens: 700, timeout: 20, format: format) }
-        let question = "plan" + Memory.plainName(user)
-        if ahead { think(ahead: question, ask); return [] }
-        var text = await thought(question)
-        if text == nil { text = await ask() }
-        guard let text, let reply = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return [request] }
+        guard let text = await short("plan.md", user, tokens: 700, timeout: 20, format: format), let reply = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return [request] }
         let jobs = (reply["jobs"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         return jobs.isEmpty ? [request] : jobs
     }
@@ -299,22 +294,6 @@ final class Engine: ObservableObject {
     func jot(_ found: String, _ asked: String) async -> String? {
         await short("jot.md", "FOUND\n\(found.prefix(800))\n\nASKED\n\(asked)\n\nWrite the text.", tokens: 300, timeout: 20).map(Reply.tidy)
     }
-    func decideAhead(user: String, hasControls: Bool) {
-        think(ahead: user) { [weak self] in try? await self?.decide(user: user, image: nil, hasControls: hasControls, known: false) }
-    }
-    /// Thinking done while waiting for the silence to end, kept by its question.
-    private var ahead: (question: String, answer: Task<String?, Never>)?
-    func think(ahead question: String, _ work: @escaping () async -> String?) {
-        guard ahead?.question != question else { return }
-        ahead?.answer.cancel(); ahead = (question, Task { await work() })
-    }
-    func forgetAhead() { ahead?.answer.cancel(); ahead = nil }
-    private func thought(_ question: String) async -> String? {
-        guard let known = ahead, known.question == question else { return nil }
-        ahead = nil
-        return await known.answer.value
-    }
-
     private func short(_ instructions: String, _ user: String, tokens: Int, timeout: Double, format: [String: Any]? = nil) async -> String? {
         rest()
         var request = request("/v1/chat/completions", timeout: timeout), body: [String: Any] = ["model": path(model).path, "temperature": 0, "max_tokens": tokens, "enable_thinking": false, "stream": false,
@@ -326,9 +305,8 @@ final class Engine: ObservableObject {
     }
 
     /// Asks for the next action. The reply can only be a valid one.
-    func decide(user: String, image: String?, hasControls: Bool = true, maxTokens: Int = 1400, only: String? = nil, known: Bool = true) async throws -> String {
+    func decide(user: String, image: String?, hasControls: Bool = true, maxTokens: Int = 1400, only: String? = nil) async throws -> String {
         rest()
-        if known, image == nil, only == nil, let known = await thought(user) { return known }
         var content: [[String: Any]] = [["type": "text", "text": user]]
         if let image { content.insert(["type": "image_url", "image_url": ["url": image]], at: 0) }
         let slot = "__FORMAT__"

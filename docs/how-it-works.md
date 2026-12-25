@@ -17,7 +17,9 @@ Notes for people reading or changing the code. All files named here are in `Sour
 | When to stop and ask | `Risk.swift` |
 | Speech to text: the microphone, pauses and Apple’s recognizer | `Voice.swift` |
 | Speech to text in English (Parakeet v2) | `Parakeet.swift` |
-| A second look at “Hey Tappy”, and “Starting…” until everything has loaded | `Whisper.swift`, `Resources/listen.py` |
+| The request itself, read once you stop talking, a second look at “Hey Tappy”, and “Starting…” until everything has loaded | `Whisper.swift`, `Resources/listen.py` |
+| Telling your voice from others in the room, by loudness | `Near.swift` |
+| The app’s own menu commands, and deleting one thing after asking | `Menus.swift` |
 | Long dictation and its spoken commands | `Dictation.swift` |
 | The bar's place, the shortcut and giving way to the user | `AppShell.swift` |
 | The MLX model server | `Engine.swift`, `Resources/serve.py` |
@@ -48,7 +50,7 @@ the name is kept, and the microphone closes while the screen is locked. Turn it 
 - `WhatsApp.swift` sends messages without the model: `Errand` takes “send a message to Sam saying …” apart, the chat is found by name (also a misheard one, by letters and sound), and nothing is typed until that chat’s name is at the top, or sent without a yes. WhatsApp’s search is not a text field until it is pressed, and an open contact panel hides everything else, so both are handled.
 - **When a request is over:** no voice for 2.5 s (2 to 3 s in Settings), counted from the last voice in the microphone, not the last word read. 4.5 s when something is clearly missing. Letting go of the shortcut ends it at once, and “stop” or a plain yes or no needs 0.8 s. A steady fan doesn't hold it up.
 - **Going on after that** stops the work: nothing new is opened, pressed or typed, both halves become one request, and it is planned again knowing what was already done (`goesOn`, `acted`). Nothing is undone by itself. Text being typed may finish first, so nothing is left half written. Once something has been done, only words that sound like a continuation count, so talk in the room doesn't stop a job.
-- Tappy may think during the silence (`prepare`), but it acts only after it.
+- While you speak it only listens. In the silence it transcribes the whole recording once, and only judges whether the sentence is finished. It thinks and acts after that.
 - “Yeah”, “hmm” and the like start nothing. Without the name, other talk is ignored unless it is clearly for Tappy.
 - Waiting for the name never starts while the last words are still being settled (`settling` in `Voice.swift`). It once did, and the request was lost without a word. `--check alone` forces that clash.
 - Every 3 s Tappy makes sure it is still waiting for its name, and reopens a microphone that has gone silent.

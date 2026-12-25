@@ -55,6 +55,9 @@ struct Action {
         case "ask_ai": return "Asking \(string("service").capitalized)"
         case "look": return "Looking at the screen"
         case "remember": return "Remembering that"
+        case "delete": return "Deleting"
+        case "note": return "Writing the note"
+        case "menu": return "Choosing \(string("command"))"
         default: return "Working"
         }
     }
@@ -76,6 +79,10 @@ struct Action {
         case "message": "message to \(string("to"))"
         case "point": "point at [\(int("id") ?? 0)]"
         case "ask_ai": "ask_ai \(string("service"))"
+        case "note": "new note \"\(string("title"))\""
+        case "delete": "delete [\(int("id") ?? 0)]"
+        case "menu": "menu \(string("command"))"
+        case "right_click": "right_click [\(int("id") ?? 0)]"
         default: name
         }
     }
@@ -91,7 +98,7 @@ enum ActionSchema {
     static func responseFormat(allowPoint: Bool, hasControls: Bool = true, only: String? = nil) -> String {
         let list = Resources.json("actions") as? [[Any]] ?? []
         let options: [String] = list.compactMap { item in
-            guard let name = item.first as? String, let args = item.last as? [[Any]], only == nil || name == only, allowPoint || name != "click_at", hasControls || !["click", "fill", "point"].contains(name) else { return nil }
+            guard let name = item.first as? String, let args = item.last as? [[Any]], only == nil || name == only, allowPoint || name != "click_at", hasControls || !["click", "fill", "point", "right_click"].contains(name) else { return nil }
             var properties = ["\"action\":{\"const\":\"\(name)\"}"], required = ["\"action\""]
             for arg in args {
                 guard let key = arg.first as? String else { continue }

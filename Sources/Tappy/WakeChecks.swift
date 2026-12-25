@@ -510,7 +510,7 @@ enum WakeChecks {
         await ready("Desktop"); try call("Hey Tappy, open notes and write a two line poem about rain. [[slnc 3600]] And also put the word umbrella at the end.")
         let grown = await until(45) { mac.note.lowercased().contains("umbrella") }; await Hands.pause(800)
         let opened = mac.log.filter { $0.contains("Notes.app") }.count
-        Checks.expect(grown && opened <= 1, "more after it had begun: kept, and nothing done twice (opened \(opened)×) “\(tappy.request)” note \(mac.note.prefix(160).debugDescription)")
+        Checks.expect(grown && opened <= 1, "more after it had begun: kept, and nothing done twice (opened \(opened)×) “\(tappy.request)” note \(mac.note.prefix(160).debugDescription) \(tappy.trail)")
         // A steady fan doesn't keep it listening.
         await ready("Desktop"); tappy.voice.cancel(); tappy.voice.source = try speak("Hey Tappy, open the calendar.", noise: 0.02); tappy.standBy()
         Checks.expect(await until(14) { mac.app == "Calendar" }, "a noisy fan doesn’t hold it up (\(mac.app))")
@@ -640,7 +640,7 @@ enum WakeChecks {
             let after = try speak("[[slnc 1500]] " + next)
             await ready("Desktop"); tappy.voice.cancel(); tappy.voice.source = try speak(ask); tappy.voice.reply = after; tappy.standBy()
             Checks.expect(await until(35) { tappy.approval != nil }, "it asks first")
-            tappy.voice.trace = { if $0.hasPrefix("Yes") || $0.hasSuffix(" Yes.") { late = true } }
+            tappy.voice.trace = { print("       heard: \($0.suffix(60))"); if $0.hasPrefix("Yes") || $0.hasSuffix(" Yes.") { late = true } }
         }
         var late = false
         try await question(then: "Yes.")

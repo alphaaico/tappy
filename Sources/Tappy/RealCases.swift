@@ -51,6 +51,11 @@ enum RealCases {
             Case(group: "People", app: mail, say: ["Email my accountant saying this is a Tappy test"], hidden: true, wait: 3) { $0.answer.contains("draft is ready") && $0.answer.contains("Hide My Email") == Operator.hiddenSender($0.state) && Operator.shows(addresses[0], $0.state) && $0.has("Tappy test") },
             Case(group: "People", app: mail, say: ["Email Sam saying this is a Tappy test", "the one at Bluepeak"], hidden: true, wait: 3) { $0.answer.contains("draft is ready") && $0.answer.contains("Hide My Email") == Operator.hiddenSender($0.state) && Operator.shows(addresses[1], $0.state) && $0.has("Tappy test") },
             Case(group: "People", app: mail, say: ["Email Neha saying this is a Tappy test", addresses[0], "no"], hidden: true, wait: 3) { $0.answer == "Okay, I won’t." && Operator.shows(addresses[0], $0.state) && Memory.shared.known("Neha").first?.email == "" },
+            // Deletes only the note made here, known by a name nobody else uses.
+            Case(group: "Notes", app: "com.apple.Notes", say: ["Create a new note with the title \(word) test note and the content is this is the first attempt"], hidden: true, wait: 2) { now in now.has(word) && now.state.controls.contains { $0.role == "text area" && $0.value.hasPrefix(word) } },
+            Case(group: "Notes", app: "com.apple.Notes", say: ["Now delete this note"], hidden: true, sends: true, wait: 2) { $0.answer.hasPrefix("Deleted “\(word)") && $0.asked.count == 1 && !$0.has("\(word) test note") },
+            // Clears a test note an earlier run left behind.
+            Case(group: "NotesTidy", app: "com.apple.Notes", say: ["Delete this note"], hidden: true, sends: true, wait: 2) { $0.answer.hasPrefix("Deleted “Tappy") },
             Case(group: "Safari", app: safari, say: ["Open wikipedia.org in Safari"], wait: 3) { $0.isIn(safari) && $0.state.window.contains("Wikipedia") },
             Case(group: "Safari", app: safari, say: ["Search Wikipedia for Eiffel Tower"], wait: 4) { $0.isIn(safari) && $0.state.window.contains("Eiffel Tower") },
             Case(group: "Safari", app: safari, say: ["How tall is it according to this page?"]) { $0.answer.contains("330") || $0.answer.contains("1,083") || $0.answer.contains("300") },
@@ -102,6 +107,7 @@ enum RealCases {
 
     /// Every condition is read from the page itself, not from what Tappy says.
     static func mayGo(_ title: String, _ app: NSRunningApplication?, from: String) async -> (yes: Bool, why: String) {
+        if title.range(of: "^Delete “Tappy\\d{3} test note this is the first attempt", options: .regularExpression) != nil { return (true, "the test note") }
         guard title.range(of: "^Press “Send\\b|^Send to ", options: .regularExpression) != nil else { return (false, "not a Send button") }
         var state = await ScreenReader.read(app)
         for _ in 0..<8 where !state.window.contains("Compose") { await Hands.pause(400); state = await ScreenReader.read(app) }

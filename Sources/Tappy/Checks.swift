@@ -127,6 +127,37 @@ enum Checks {
         for heard in ["Hit happy, open notes.", "Ate happy.", "Yet happy, send", "Hita P.", "He type in.", "He type in. Right here.", "Hey Tabby", "Open notes and write."] { expect(Wake.mayBe(heard), "“\(heard)” is worth a second look") }
         for heard in ["I don't know if you guys have", "We should leave now", "The weather is nice today"] { expect(!Wake.mayBe(heard), "“\(heard)” isn’t") }
         expect(!Whisper.hint(["Kubernetes"]).contains("Hey") && Whisper.hint(["Kubernetes"]).contains("Kubernetes"), "the hint never says “Hey Tappy”")
+        // From real requests that went wrong.
+        for (heard, right) in [("Let me spell it for you. C-L-A-U-D-E code. Open this application.", "Open Claude."), ("Open cloud We're all right Open C L A U D E", "Open Claude."), ("Okay, ignore. Go to Claude Gold.", "Okay, ignore. Go to Claude Code."), ("Open clawed code application.", "Open Claude Code application."), ("open cloud", "open Claude"), ("Ask cloud to plan my week", "Ask Claude to plan my week"), ("Open the cloud app", "Open the Claude app"),
+                               ("save it to the cloud", "save it to the cloud"), ("open the cloud settings", "open the cloud settings"), ("write that a cloud is coming", "Write that a cloud is coming"), ("I saw a cloud", "I saw a cloud"), ("email S-U-G-G-S about it", "email Suggs about it"), ("the U.S. is big", "the U.S. is big"), ("I a m here", "I a m here")] {
+            let got = Operator.asOrder(heard); expect(got == right, "“\(heard)” means “\(right)” (got “\(got)”)")
+        }
+        expect(Apps.find("Claude Code")?.name != "Claude Code URL Handler" && (Apps.find("claude") == nil || Apps.find("claude code application")?.name == "Claude"), "a helper is never the app that was meant")
+        expect(Apps.asked("Okay, go to Kwod Gold.") == "Kwod Gold" && Apps.asked("open it") == nil && Apps.asked("write a note about the open door") == nil && Apps.asked("open a new tab") == nil && Apps.asked("Open notes and write hello there my friend today") == nil, "which app was asked for")
+        for (said, meant) in [("Open Notes and Write, Call the plumber tomorrow.", "Open Notes and write Call the plumber tomorrow."), ("open notes and write. Call the plumber tomorrow.", "open notes and write Call the plumber tomorrow."), ("I have nothing to say. Open Mail.", "I have nothing to say. Open Mail."), ("open notes and write.", "open notes and write.")] { let got = Operator.asOrder(said); expect(got == meant, "“\(said)” is one request (got “\(got)”)") }
+        expect(Quick.match("type, I will be there in 10 minutes.", in: ScreenState())?.string("text") == "I will be there in 10 minutes", "a breath after “type” changes nothing")
+        for said in ["Make a new note", "create a note", "I need you to create a new note in Notes"] { let got = Quick.match(said, in: ScreenState()); expect(got?.name == "note" && got?.string("text") == "", "“\(said)” makes an empty note, with no words of its own") }
+        expect(Quick.match("make a new note about the trip", in: ScreenState())?.name != "note", "a note about something is thought about")
+        do {
+            func row(_ id: Int, _ label: String, _ x: CGFloat, on: Bool = false, role: String = "row") -> Control { Control(id: id, element: AXUIElementCreateSystemWide(), role: role, label: label, value: "", frame: CGRect(x: x, y: CGFloat(id) * 40, width: 200, height: 36), editable: false, secure: false, web: false, state: role == "row" ? on : nil) }
+            var notes = ScreenState(); notes.windowFrame = CGRect(x: 0, y: 0, width: 1200, height: 800)
+            notes.controls = [row(1, "All iCloud", 0), row(2, "Notes", 0, on: true), row(3, "Weekend plan Yesterday", 260, on: true), row(4, "Shopping list Monday", 260), row(5, "New Note", 700, role: "button")]
+            for said in ["Now delete this note.", "I want you to delete this", "delete it", "Can you delete that note please?", "Remove the note"] { expect(Quick.match(said, in: notes)?.name == "delete", "“\(said)” deletes with the app's command") }
+            expect(Trash.target("", in: notes)?.id == 3, "“this note” is the chosen note, not its folder")
+            expect(Trash.target("shopping list", in: notes)?.id == 4 && Quick.match("Delete the shopping list note", in: notes)?.string("name") == "shopping list", "a note can be named")
+            expect(Trash.target("holiday", in: notes) == nil && Quick.match("delete the holiday note", in: notes)?.name != "delete", "an unknown note is never swapped for another")
+            for said in ["delete the last sentence", "delete all my notes", "delete this note and open the calendar", "delete everything"] { expect(Quick.match(said, in: notes)?.name != "delete", "“\(said)” isn't taken for one note") }
+            var side = notes; side.controls = [row(1, "Notes", 0, on: true), row(2, "Work", 0)]
+            expect(Trash.target("", in: side) == nil, "a folder in the sidebar isn't deleted for “delete this”")
+            for (name, fine) in [("Delete", true), ("Delete Note", true), ("Move to Trash", true), ("Move to Bin", true), ("Delete All", false), ("Delete Permanently", false), ("Empty Trash", false), ("Delete Folder and Notes", false), ("Remove Formatting", false)] { expect(Trash.isCommand(name) == fine, "“\(name)” \(fine ? "deletes one thing" : "is never chosen to delete")") }
+            for (says, fine) in [("Are you sure you want to delete the selected note?", true), ("This note will be deleted permanently.", false), ("Delete 3 notes?", false), ("Are you sure you want to delete all notes?", false), ("You can’t undo this action.", false)] {
+                var ask = ScreenState(); ask.controls = [row(1, "Cancel", 0, role: "button"), row(2, "Delete", 130, role: "button")]; ask.lines = ["[1] button \"Cancel\"", "[2] button \"Delete\"", "text \"\(says)\""]
+                expect((Trash.question(ask)?.yes != nil) == fine && Trash.question(ask)?.says == says, "“\(says)” is \(fine ? "confirmed, as the user said yes" : "left to the user")")
+            }
+            expect(!Trash.namesThing("Delete") && Trash.namesThing("Delete Note"), "a bare Delete isn't used while typing")
+        }
+        expect(Quick.match("Minimize the notes app.", in: ScreenState())?.summary.hasPrefix("minimize") == true, "minimizes an app by name")
+        if case let said = "I need you to type in here that please check the logs of the app. Is there anything we can do about it, or is this what it is, and I have to just navigate it?", let action = Quick.match(said, in: ScreenState()) { expect(action.name == "dictate" && action.string("text").hasPrefix("Please check the logs"), "“type in here that …” writes the words (\(action.summary))") } else { expect(false, "“I need you to type in here that …” is understood at once") }
         // Ordinary writing must come through untouched.
         let plain = try! String(contentsOfFile: CommandLine.arguments.firstIndex(of: "--text").map { CommandLine.arguments[$0 + 1] } ?? "README.md", encoding: .utf8)
         var touched: [String] = []
@@ -920,6 +951,12 @@ print("     the real cursor \(NSEvent.mouseLocation == mouse ? "didn’t move" :
                 tappy.preview(mode, approval, name == "working" ? "Fill this form for me, but use Mumbai as the city" : "")
                 for night in [false, true] { try await shoot(BarView(), CGSize(width: bar.width, height: height), "\(folder)/\(tone)-bar-\(name)-\(night ? "night" : "day").png", night: night) }
             }
+            let long = "Okay so I need you to open the notes app, create a new note with the title weekend plan, and in there write that we leave on Friday evening, that I still have to book the train, and that Priya is bringing the food"
+            for (name, words, reading) in [("listening-short", "Open the notes app", false), ("listening-long", long, false), ("transcribing", long, true)] {
+                tappy.preview(.listening, nil); tappy.voice.pretend(words, reading: reading)
+                try await shoot(BarView(), CGSize(width: bar.width, height: words == long ? 230 : 130), "\(folder)/\(tone)-bar-\(name).png")
+            }
+            tappy.voice.pretend("", reading: false)
             tappy.preview(.idle, nil); Startup.shared.pretend(true)
             try await shoot(BarView(), bar, "\(folder)/\(tone)-bar-starting-day.png"); Startup.shared.pretend(false)
         }

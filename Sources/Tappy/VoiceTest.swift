@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Speech
 import SwiftUI
 
 /// Twenty phrases in the user's own voice, saved on this Mac, to compare
@@ -272,5 +273,43 @@ struct VoiceTestView: View {
         case .done: "Tell Claude you’re done, and it compares both on these recordings."
         default: " "
         }
+    }
+}
+
+/// Whole recordings through each recognizer, as they are and with only the near
+/// voice kept. Several folders at once.
+extension Checks {
+    static func whole(_ folders: [URL], out: URL) async throws {
+        try await Parakeet.shared.prepare(download: false); await Whisper.shared.prepare()
+        var rows: [[String: Any]] = []
+        for folder in folders { for name in ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter({ $0.hasSuffix(".wav") }).sorted() {
+            let file = try AVAudioFile(forReading: folder.appendingPathComponent(name)), buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+            try file.read(into: buffer); let raw = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+            let voice = Near.voice(Near.levels(Array(raw.prefix(16000 * 5)))) ?? -35, near = Near.only(raw, voice: voice)
+            var row: [String: Any] = ["set": folder.lastPathComponent, "id": Int(name.dropLast(4)) ?? 0, "voice": voice]
+            for (key, samples) in [("raw", raw), ("near", near)] where !samples.isEmpty {
+                row["parakeet-\(key)"] = try await Parakeet.shared.read(samples)
+                row["whisper-\(key)"] = await Whisper.shared.read(samples, hint: Whisper.hint(["Claude"]), within: 6) ?? ""
+                row["apple-\(key)"] = (try? await apple(samples)) ?? ""
+            }
+            rows.append(row)
+        } }
+        try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys]).write(to: out); exit(0)
+    }
+    static func apple(_ samples: [Float]) async throws -> String {
+        let transcriber = try await Voice.makeTranscriber()
+        let analyzer = SpeechAnalyzer(modules: [transcriber]), context = AnalysisContext()
+        context.contextualStrings[.general] = ["Hey Tappy", "Tappy", "WhatsApp", "ChatGPT", "OneNote", "Zoho Mail", "Claude"]
+        try? await analyzer.setContext(context)
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { return "" }
+        let from = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: from, frameCapacity: AVAudioFrameCount(samples.count))!; buffer.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        guard let converter = AVAudioConverter(from: from, to: format), let ready = Voice.convert(buffer, converter, format) else { return "" }
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        let reading = Task { var all = ""; for try await result in transcriber.results where result.isFinal { all += String(result.text.characters) }; return all }
+        try await analyzer.start(inputSequence: stream); continuation.yield(AnalyzerInput(buffer: ready)); continuation.finish()
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        return try await reading.value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
