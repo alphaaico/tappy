@@ -1,0 +1,22 @@
+[
+  ["email", [["to", "string"], ["subject", "string"], ["body", "string"]]],
+  ["message", [["to", "string"], ["text", "string"]]],
+  ["ask_ai", [["service", ["chatgpt", "claude", "gemini", "perplexity"]], ["prompt", "string"]]],
+  ["search_web", [["query", "string"]]],
+  ["open_url", [["url", "string"]]],
+  ["open_app", [["app", "string"]]],
+  ["open_item", [["name", "string"]]],
+  ["click", [["id", "integer"]]],
+  ["click_at", [["x", "integer"], ["y", "integer"]]],
+  ["type", [["id", "integer"], ["text", "string"], ["submit", "boolean"]]],
+  ["fill", [["fields", "fields"]]],
+  ["rewrite", [["text", "string"]]],
+  ["press", [["keys", "string"]]],
+  ["scroll", [["direction", ["up", "down"]]]],
+  ["point", [["id", "integer"], ["say", "string"]]],
+  ["look", []],
+  ["wait", []],
+  ["remember", [["fact", "string"]]],
+  ["ask", [["question", "string"]]],
+  ["done", [["say", "string"]]]
+]
