@@ -59,6 +59,11 @@ enum Quick {
         if let m = full("(?:google|search (?:google|the web|the internet|online) for) (.{2,120})") { return Action(name: "search_web", args: ["query": m[1]]) }
         // “… in the new file” says where, not what.
         if let m = full("(?:type|dictate|write) (.+?) (?:in|into|on|onto|to) (?:it|here|(?:the|this|that)(?: new| blank| empty| open)? (?:file|document|doc|note|page))"), !low.hasPrefix("write") || state.bundleID == "com.microsoft.VSCode", m[1].range(of: "^(a|an|the|some|my)\\b", options: [.regularExpression, .caseInsensitive]) == nil { return Action(name: "dictate", args: ["text": m[1]]) }
+        // “Write here build the site”: the words themselves. “Write here a poem” has to be made up first.
+        if let m = full("(?:write|type|put|enter|add) (?:(?:it |this |down )?(?:in |into |over |right )?here|in (?:this|the) (?:chat|box|field|message|chat box|text box))[,:]?(?: (?:to|that|saying|the words?|the text))?[,:]? (.{2,}?)"),
+           m[1].range(of: "^(?:an?|some|my|something|the|\\w+ (?:poem|paragraphs?|sentences?|lines?|words))\\b|\\band (?:then|send|press|submit|open)\\b", options: [.regularExpression, .caseInsensitive]) == nil {
+            return Action(name: "dictate", args: ["text": m[1].prefix(1).uppercased() + m[1].dropFirst()])
+        }
         if let m = full("(?:type|dictate) (.+)"), !low.contains(" in the "), !low.contains(" into ") { return Action(name: "dictate", args: ["text": m[1]]) }
 
         // Two requests in one sentence belong to the model.

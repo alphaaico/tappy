@@ -210,6 +210,22 @@ enum Checks {
         expect(Proof.unearned("The form is filled in and submitted.", pressed: ["Next"], did: []) != nil && Proof.unearned("The form has been submitted.", pressed: ["Submit form"], did: []) == nil && Proof.unearned("I haven’t submitted it.", pressed: [], did: []) == nil, "“submitted” needs a press on Submit")
         expect(Proof.buys("Buy now") && Proof.buys("Proceed to checkout") && !Proof.buys("add oat milk to the cart") && !Proof.buys("Add to order"), "buying has to be asked for")
         expect(Proof.isAll("Add Oat milk to cart", of: "put oat milk in my cart") && !Proof.isAll("Add Oat milk to cart", of: "add bananas to the cart") && !Proof.isAll("Next", of: "next"), "a button named in full finishes the request")
+        for (heard, right) in [("right here, build the site", "Write here, build the site"), ("Right here to build the site.", "Write here to build the site."), ("right a note about lunch", "Write a note about lunch"), ("can you right down the date", "can you write down the date"),
+                               ("right here", "right here"), ("right now", "right now"), ("the right one", "the right one"), ("scroll right a bit", "scroll right a bit"), ("write a poem", "Write a poem"), ("right on time as always", "right on time as always")] {
+            let got = Operator.asOrder(heard); expect(got == right, "“\(heard)” is meant as “\(right)” (got “\(got)”)")
+        }
+        for (said, text) in [("Write here, build the full site.", "Build the full site"), ("write here to build the full site", "Build the full site"), ("type in this chat, yes go ahead", "Yes go ahead"), ("put it here: call Sam", "Call Sam"), ("write down here that lunch is at one", "Lunch is at one"), ("write here a poem about rain", nil), ("write here my email address", nil), ("write here hello and send it", nil)] as [(String, String?)] {
+            let got = Quick.match(said, in: ScreenState())?.string("text"); expect(got == text, "“\(said)” writes \(text ?? "nothing by itself") (got \(got ?? "nothing"))")
+        }
+        var claude = ScreenState(); claude.appName = "Claude"; claude.bundleID = "com.anthropic.claudefordesktop"
+        expect(Risk.holdsBack(claude, "write here build the site") && !Risk.holdsBack(claude, "send it") && !Risk.holdsBack(claude, "ask it to build the site"), "a chat only sends when asked to")
+        expect(Risk.submit(in: claude, field: nil, text: "Please transfer the savings to this other account today", request: "press return") != nil, "Claude’s own app asks before sending words that aren’t the user’s")
+        expect(!Risk.mayFinish(fake(1, "text field", "Email address"), "put my email in") && Risk.mayFinish(fake(1, "text field", "Search"), "tabla solo") && Risk.mayFinish(fake(1, "text field", "Email address"), "put my email in and submit it"), "a form is only submitted when that was asked for")
+        expect(Risk.isFinder("Address and search bar") && Risk.isFinder("Search or enter address") && Risk.isFinder("Smart Search Field") && !Risk.isFinder("Email address") && !Risk.isFinder("Home address"), "an email address isn’t a web address")
+        func box(_ label: String) -> Control { fake(1, "text area", label) }
+        expect(Risk.typing(in: claude, field: box("Prompt")) == nil && Risk.submit(in: claude, field: box("Prompt"), text: "hi", request: "send it") == .send, "writing in Claude’s message box is free, sending asks")
+        expect(Risk.typing(in: claude, field: box("Terminal input")) == .run && Risk.typing(in: claude, field: box("Editor content")) == .run && Risk.typing(in: claude, field: nil) == .run, "its terminal and editor still ask")
+        expect(Operator.bare("Here is a two-line poem about rain:\n\nIt falls.") == "It falls." && Operator.bare("Here is the plan: we go.\nThen home.") == "Here is the plan: we go.\nThen home.", "the model’s own introduction isn’t typed")
         let schema = ActionSchema.responseFormat(allowPoint: false)
         expect((try? JSONSerialization.jsonObject(with: Data(schema.utf8))) != nil && !schema.contains("click_at") && schema.contains("\"action\":{\"const\":\"email\"},\"to\""), "the reply format is valid and in order")
         end("Rules")
@@ -890,7 +906,7 @@ print("     the real cursor \(NSEvent.mouseLocation == mouse ? "didn’t move" :
                 ("answer", .answer("The workshop is on **14 March** in Pune. Sign-up closes a week before.", true), nil, 160),
                 ("ask", .asking, Approval(risk: .send, title: "Send to Priya Nair (+91 90000 55555)?", detail: "I’ll be 20 minutes late for dinner. Please start without me!"), 270),
             ] as [(String, Operator.Mode, Approval?, CGFloat)] {
-                tappy.preview(mode, approval)
+                tappy.preview(mode, approval, name == "working" ? "Fill this form for me, but use Mumbai as the city" : "")
                 for night in [false, true] { try await shoot(BarView(), CGSize(width: bar.width, height: height), "\(folder)/\(tone)-bar-\(name)-\(night ? "night" : "day").png", night: night) }
             }
             tappy.preview(.idle, nil)

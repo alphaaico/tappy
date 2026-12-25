@@ -18,6 +18,27 @@ final class Operator: ObservableObject {
     @Published private(set) var mode: Mode = .idle
     @Published private(set) var approval: Approval?
     @Published private(set) var request = ""
+    /// Words said without the name, while it's decided whether they're for
+    /// Tappy, and for a moment after if they weren't.
+    @Published private(set) var aside: (words: String, skipped: Bool)?
+    /// What the bar says: the user's own words first, then what happens with them.
+    var shown: (words: String, note: String) {
+        if mode == .asking { return ("", "") }
+        if voice.listening, !voice.words.isEmpty { return (voice.words + (voice.expectsMore ? " …" : ""), "") }
+        if case .working(let note) = mode { return (request, note) }
+        if voice.listening, !followingUp || voice.held { return ("", dictating ? "Dictating. Say “stop dictation” to finish" : "Listening") }
+        if let aside, mode == .idle { return (aside.words, aside.skipped ? "Not for me? Then ignore this. If it was, say “Hey Tappy” first" : "One moment") }
+        return ("", "")
+    }
+    private func judge(_ words: String, _ work: @escaping () async -> Void) {
+        aside = (words, false)
+        task = Task { await work(); if aside?.skipped == false { aside = nil } }
+    }
+    private func skip(_ words: String) async {
+        ignored += 1; aside = (words, true)
+        Task { try? await Task.sleep(for: .seconds(5)); if aside?.words == words { aside = nil } }
+        await keepListening()
+    }
     /// True while spoken words go straight onto the page.
     @Published private(set) var dictating = false
     let voice = Voice()
@@ -354,6 +375,12 @@ final class Operator: ObservableObject {
         }
     }
 
+    /// “Write here …” sounds just like “right here …”. An order can't begin with
+    /// the second one, so at the start it's always the first.
+    static func asOrder(_ words: String) -> String {
+        words.replacingOccurrences(of: "^(\\W*(?:(?:can|could) you |please |and |then |now |okay,? |ok,? )*)(?:right|rite)(?=,? (?:here|down|in|on|a|an|the|this|that|to|my|me|some|about|hello)\\b)(?! (?:here|now|away|there)[?!.]*$)(?! (?:on|in) (?:time|front)\\b)", with: "$1write", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: "^write", with: "Write", options: .regularExpression)
+    }
     /// Leaves out “um” and words said twice by accident.
     static func tidy(_ words: String) -> String {
         words.replacingOccurrences(of: "(?:^|(?<=\\s))(?:um+|uh+|erm+|uhm+|hmm+)\\b[,.]?\\s*", with: "", options: [.regularExpression, .caseInsensitive])
@@ -413,7 +440,7 @@ final class Operator: ObservableObject {
     }
 
     /// Shows a state for the design pictures.
-    func preview(_ mode: Mode, _ approval: Approval?) { self.mode = mode; self.approval = approval }
+    func preview(_ mode: Mode, _ approval: Approval?, _ request: String = "") { self.request = request; self.mode = mode; self.approval = approval }
 
     /// For the test Mac: a clean start, follow-ups, and what each step was.
     func forget() { talk.reset(); trail = []; mode = .idle; half = nil; tabChoice = nil; lastPerson = nil; leftover = ""; lastDraft = ""; offer = nil; lastErrand = nil; lastMail = nil }
@@ -474,9 +501,10 @@ final class Operator: ObservableObject {
     private func dictate() async throws -> String {
         try await permit(front)
         let state = await ScreenReader.read(front), app = try need(state)
-        guard !Risk.isTerminal(state.bundleID) else { throw Problem("Dictation is off in terminals and code editors, where a word could run something.") }
+        let into = await focus(in: app)
+        guard !Risk.isTerminal(state.bundleID) || Risk.isComposer(state, into) else { throw Problem("Dictation is off in terminals and code editors, where a word could run something.") }
         try await findPage(in: app, state)
-        let soft = Risk.isMessenger(state.bundleID) || ScreenReader.isBrowser(state.bundleID)
+        let soft = Risk.isMessenger(state.bundleID) || Risk.isBot(state) || ScreenReader.isBrowser(state.bundleID)
         let (sentences, feed) = AsyncStream<String>.makeStream()
         dictating = true; mode = .listening
         defer { dictating = false; if voice.listening { voice.cancel() } }
@@ -522,7 +550,7 @@ final class Operator: ObservableObject {
         talk.refresh()
         if Conversation.wantsNew(words) { newConversation(); return }
         if Conversation.wantsBack(words) { continueLast(); return }
-        request = words
+        request = words; aside = nil
         mode = .working("Thinking")
         acted = after; isWriting = false; holding = false
         earlier = after.isEmpty ? [] : ["Already done for this request, don’t do it again: " + after.joined(separator: "; ")]
@@ -959,6 +987,8 @@ final class Operator: ObservableObject {
         followingUp = true
         task = Task { await keepListening() }
     }
+    /// For checks: the open microphone of a conversation, with the next recording.
+    func listenAgain() { followingUp = true; task = Task { await keepListening() } }
     private func keepListening() async {
         let left = until.timeIntervalSinceNow
         guard left > 1, !Task.isCancelled, !busy, mayWait else { if !busy { followingUp = false }; return }
@@ -983,10 +1013,10 @@ final class Operator: ObservableObject {
             let rest = words.replacingOccurrences(of: "^\\W*(?:(?:and|also|then|plus|after that)\\W+)+", with: "", options: [.regularExpression, .caseInsensitive])
             if Conversation.looksLikeRequest(rest) { run(rest, spoken: true); return }
             let already = acted.isEmpty ? ["\(last.request): \(last.said.prefix(160))"] : acted
-            task = Task {
+            judge(words) { [self] in
                 let meant = await engine.isForTappy(words, after: "\(last.request)\nTappy: \(last.said.prefix(160))")
                 guard !Task.isCancelled, followingUp, !busy else { return }
-                if meant { run(Self.join(last.request, words), spoken: true, after: already) } else { ignored += 1; await keepListening() }
+                if meant { run(Self.join(last.request, words), spoken: true, after: already) } else { await skip(words) }
             }
             return
         }
@@ -996,10 +1026,10 @@ final class Operator: ObservableObject {
         let plain = Quick.match(words, in: ScreenState()).map { _ in fresh || Conversation.looksLikeRequest(words) && words.split(separator: " ").count > 1 } ?? false
         if named != nil || half != nil && fresh || Conversation.wantsNew(words) || Conversation.wantsBack(words) || plain || Errand.read(words, here: false) != nil { run(words, spoken: true); return }
         // With the microphone open this long, other talk is heard as well.
-        task = Task {
+        judge(words) { [self] in
             let meant = await engine.isForTappy(words, after: talk.last.map { "\($0.request)\nTappy: \($0.said.prefix(160))" } ?? "")
             guard !Task.isCancelled, followingUp, !busy else { return }
-            if meant { run(words, spoken: true) } else { ignored += 1; await keepListening() }
+            if meant { run(words, spoken: true) } else { await skip(words) }
         }
     }
     private(set) var ignored = 0
@@ -1090,9 +1120,18 @@ final class Operator: ObservableObject {
         if image != nil { peeked = 1; seenIn = Set(first.nameless.map(\.id)) }
         else if Self.needsEyes(words) { await peek("The request is about how things look.") }
         if image != nil { done.append("0. look. Result: SCREEN names few controls. \(Self.about(picture: first))") }
+        /// Steps in a row that changed nothing, and since when.
+        var stuck = 0, mark = "", moved = Date()
         for step in 1...14 {
             try heldUp()
-            mode = .working("Thinking")
+            let now = state.fingerprint + "\(acted.count) \(written.count)"
+            if now != mark { mark = now; stuck = 0; moved = Date() } else { stuck += 1 }
+            // Thinking on and on helps nobody. Say so and hand it back.
+            if stuck >= 4 || stuck >= 2 && Date().timeIntervalSince(moved) > 25 {
+                failed = true; trail.append("stuck")
+                return "I couldn’t work out how to do that in \(state.appName), so I stopped. Try naming the button or the box."
+            }
+            mode = .working(step == 1 ? "Thinking" : "Working out step \(step)")
             let reply = try await engine.decide(user: prompt(words, state, done), image: image, hasControls: !state.controls.isEmpty || !seenIn.isEmpty)
             try Task.checkCancellation()
             image = nil
@@ -1442,6 +1481,8 @@ final class Operator: ObservableObject {
             guard let app = Apps.find(action.string("app")), outcome.note.hasSuffix("is in front.") else { return outcome }
             func there(_ tries: Int) async -> Bool {
                 for turn in 0..<tries {
+                    // Stopped, or something else was asked for: not our business any more.
+                    if Task.isCancelled { return true }
                     if turn > 0 { await Hands.pause(200) }
                     if fixture == nil {
                         // Once is enough: the user may have gone elsewhere since.
@@ -1451,8 +1492,8 @@ final class Operator: ObservableObject {
                 }
                 return false
             }
-            if await there(6) { return outcome }
-            trail.append("once more"); if let running = try await Apps.open(app.url), fixture == nil { target = running }
+            if await there(6) { try Task.checkCancellation(); return outcome }
+            try Task.checkCancellation(); trail.append("once more"); if let running = try await Apps.open(app.url), fixture == nil { target = running }
             return await there(10) ? outcome : failure("\(app.name) didn’t open. I tried twice.")
 
         case "open_url", "search_web":
@@ -1468,7 +1509,7 @@ final class Operator: ObservableObject {
             let on = action.flag("on")
             func stays() async -> Bool { await Hands.pause(500); return AX.number(AX.value(control.element, kAXValueAttribute)).map { ($0 != 0) == on } ?? true }
             if await stays() { return outcome }
-            trail.append("once more"); _ = try? await Hands.write(on ? "on" : "off", into: control, replacing: true, in: app)
+            try Task.checkCancellation(); trail.append("once more"); _ = try? await Hands.write(on ? "on" : "off", into: control, replacing: true, in: app)
             return await stays() ? outcome : failure("“\(control.label)” didn’t stay \(on ? "on" : "off"). It switched back.")
 
         case "click":
@@ -1700,6 +1741,9 @@ final class Operator: ObservableObject {
         case "press":
             let app = try need(state), keys = action.string("keys")
             guard Hands.parse(keys) != nil else { throw Problem("“\(keys)” isn’t a key") }
+            if keys.range(of: "^(?:cmd\\+)?(?:return|enter)$", options: [.regularExpression, .caseInsensitive]) != nil, Risk.holdsBack(state, request), Hands.editableFocus(in: app) {
+                throw Problem("the user didn’t ask to send anything. The words are in the box, so choose done")
+            }
             guard try await allow(Risk.press(keys, in: state, request: request, field: ScreenReader.focused(in: app).flatMap { now in state.controls.first { CFEqual($0.element, now) } }) ?? careful, "Press \(keys)?", "In \(state.appName)") else { return Self.declined }
             try await Hands.keys(keys, in: app)
             return Outcome(note: "pressed \(keys)", said: "", settle: 1.5)
@@ -1722,8 +1766,13 @@ final class Operator: ObservableObject {
             }
             for attempt in 0..<2 {
                 try await Hands.type(text, in: app, softReturn: Risk.isMessenger(state.bundleID))
-                if await arrived() != false { return partly ? failure("Only part of that stayed on the page, so check it.") : Outcome(note: "typed", said: "") }
-                if attempt == 0 { trail.append("once more") }
+                let landed = await arrived()
+                if landed != false {
+                    // In a chat the next step is sending, which stays the user's.
+                    let chat = spot.map { ["text area", "text field"].contains($0.role) && $0.label.range(of: "\\b(?:message|prompt|chat|reply|ask|work with)\\b", options: [.regularExpression, .caseInsensitive]) != nil } ?? false
+                    return partly ? failure("Only part of that stayed on the page, so check it.") : Outcome(note: "typed", said: chat && spoken ? "Written, not sent." : "")
+                }
+                if attempt == 0 { try Task.checkCancellation(); trail.append("once more") }
             }
             return failure("The words didn’t stay on the page. I tried twice.")
         case "type": return try await type(action, state)
@@ -1897,8 +1946,13 @@ final class Operator: ObservableObject {
         guard AX.value(control.element, kAXRoleAttribute) != nil else { return true }
         return Hands.holds(control, text)
     }
+    /// “Here is a poem about rain:” is the model talking, not the poem.
+    static func bare(_ text: String) -> String {
+        text.replacingOccurrences(of: "^\\s*(?:(?:sure|certainly|of course)[,!.]? ?)?(?:here(?:['’]s| is| are)[^\\n]{0,90}:)?\\s*\\n+(?=\\S)", with: "", options: [.regularExpression, .caseInsensitive])
+    }
     private func type(_ action: Action, _ state: ScreenState) async throws -> Outcome {
-        let app = try need(state), text = Self.unlooped(action.string("text")), submit = action.flag("submit")
+        let app = try need(state), text = Self.bare(Self.unlooped(action.string("text")))
+        let submit = action.flag("submit") && !Risk.holdsBack(state, request) && Risk.mayFinish(action.int("id").flatMap { state.control($0) }, request)
         if action.int("id") == 0 {
             guard try await allow(Risk.isTerminal(state.bundleID) ? .run : careful, "Type this?", text) else { return Self.declined }
             try await Hands.type(text, in: app, softReturn: Risk.isMessenger(state.bundleID))
@@ -1925,7 +1979,7 @@ final class Operator: ObservableObject {
         // Return in a document is only an empty line. Nothing gets sent.
         let page = control.role == "text area" && !control.web && !Risk.isMessenger(state.bundleID) && !Risk.isMail(state.bundleID) && !Risk.isTerminal(state.bundleID)
         if page || !submit, landed, !(await kept(control, text)) {
-            trail.append("once more")
+            try Task.checkCancellation(); trail.append("once more")
             let again = try await Hands.write(text, into: control, replacing: control.role != "text area", in: app, softReturn: true)
             let stayed = again ? await kept(control, text) : false
             if !stayed {
@@ -1935,6 +1989,8 @@ final class Operator: ObservableObject {
             }
         }
         if page, landed, !isCompound { return Outcome(note: "written", said: "It’s written.", final: true) }
+        // Written in a chat, and sending wasn't asked for: that's all there is to do.
+        if landed, !submit, !isCompound, Risk.holdsBack(state, request) { return Outcome(note: "written", said: "Written, not sent.", final: true) }
         guard submit, !page else { return Outcome(note: landed ? "the field now holds the text." : "typed. Check SCREEN to see if it’s there.") }
         guard try await allow(Risk.submit(in: state, field: control, text: text, request: request), "Send this?", text) else {
             return Outcome(note: "The user chose not to send it. The text is still in the box.", said: "I didn’t send it. The text is still in the box.", final: true)
@@ -2036,7 +2092,7 @@ final class Operator: ObservableObject {
         // Boxes can be cleared again by the page a moment later.
         if !put.isEmpty { await Hands.pause(250) }
         for (control, text) in put where !(await kept(control, text)) {
-            trail.append("once more")
+            try Task.checkCancellation(); trail.append("once more")
             let again = (try? await Hands.write(text, into: control, replacing: true, in: app, softReturn: true)) == true
             let stayed = again ? await kept(control, text) : false
             if !stayed { wrote -= 1; failed.append(control.label) }

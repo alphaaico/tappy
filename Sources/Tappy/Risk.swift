@@ -41,11 +41,17 @@ enum Risk: String {
     /// Words typed into an open file run nothing. A terminal or a chat box in
     /// the same app might, so the box has to carry the open file's name.
     static func typing(in state: ScreenState, field: Control?) -> Risk? {
-        guard isTerminal(state.bundleID) else { return nil }
+        guard isTerminal(state.bundleID), !isComposer(state, field) else { return nil }
         guard state.bundleID.range(of: "vscode|vscodium|windsurf|todesktop|zed", options: [.regularExpression, .caseInsensitive]) != nil, let field, field.role == "text area" else { return .run }
         let file = String(field.label.split(separator: ",").first ?? "").trimmingCharacters(in: .whitespaces)
         guard file.count > 2, state.window.hasPrefix(file) || state.window.hasPrefix("● " + file), field.label.range(of: "\\b(terminal|shell|zsh|bash|console|chat|agent|command)\\b", options: [.regularExpression, .caseInsensitive]) == nil else { return .run }
         return nil
+    }
+    /// The box for a message in Claude's own app. Words in it do nothing until
+    /// they're sent. Its terminal and its file editor aren't this.
+    static func isComposer(_ state: ScreenState, _ field: Control?) -> Bool {
+        guard state.bundleID.localizedCaseInsensitiveContains("claude"), let field, field.editable, !field.secure else { return false }
+        return field.label.range(of: "^(?:prompt|message|reply|write (?:your|a) (?:prompt|message)|ask|how can i help)\\b", options: [.regularExpression, .caseInsensitive]) != nil && field.label.range(of: "terminal|shell|command|editor|file", options: [.regularExpression, .caseInsensitive]) == nil
     }
     static func isMessenger(_ id: String) -> Bool {
         id.range(of: "mobilesms|whatsapp|telegram|signal|slack|discord|teams|messenger|wechat|line|viber|skype|zoom", options: [.regularExpression, .caseInsensitive]) != nil
@@ -62,18 +68,39 @@ enum Risk: String {
 
     /// Return does whatever the focused field does, so where it goes matters.
     static func submit(in state: ScreenState, field: Control?, text: String, request: String) -> Risk? {
+        // Words sent to Claude can set work going, so that always gets a question.
+        if isComposer(state, field) { return .send }
         if isTerminal(state.bundleID) { return .run }
         let label = (field?.label ?? "").lowercased()
-        if label.range(of: "search|address|url|find|filter|go to|look up", options: .regularExpression) != nil { return nil }
+        if isFinder(label) { return nil }
         if isMessenger(state.bundleID) || isMail(state.bundleID) { return .send }
-        if ScreenReader.isBrowser(state.bundleID) || state.bundleID.localizedCaseInsensitiveContains("chatgpt") {
+        if ScreenReader.isBrowser(state.bundleID) || isBot(state) {
             // Chatbots: fine when these are the user's own words.
-            let bots = "chatgpt|claude|gemini|perplexity|copilot|grok"
-            let isBot = (state.window + state.appName).range(of: bots, options: [.regularExpression, .caseInsensitive]) != nil
-            return isBot && comesFrom(request, text) ? nil : .send
+            return isBot(state) && comesFrom(request, text) ? nil : .send
         }
         return nil
     }
+    /// ChatGPT, Claude and the like, as an app or in a browser. A page that
+    /// only mentions one of them in another app doesn't count.
+    static func isBot(_ state: ScreenState) -> Bool {
+        let place = state.bundleID + " " + state.appName + (ScreenReader.isBrowser(state.bundleID) ? " " + state.window : "")
+        return place.range(of: "chatgpt|openai\\.chat|claude|gemini|perplexity|copilot|grok", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    /// “Write here …” isn't “send”. In a chat, Return sends, so it takes a word for that.
+    static func wantsSending(_ request: String) -> Bool {
+        request.range(of: "\\b(?:send|ask|asking|submit|post|enter|return|message|tell|text|reply|search|prompt)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    /// A box to look something up in. “Email address” and a street address
+    /// belong to a form, and Return there sends it.
+    static func isFinder(_ label: String) -> Bool {
+        label.range(of: "search|\\burl\\b|address bar|(?:web|site|website|page) address|enter address|\\bfind\\b|filter|go to|look up", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    /// Return after typing sends a form. Fine in a search box, or when asked for.
+    static func mayFinish(_ field: Control?, _ request: String) -> Bool {
+        wantsSending(request) || isFinder(field?.label ?? "")
+            || request.range(of: "\\b(?:go to|find|look|open|play|google|start|run|log in|sign (?:in|up)|add|save|create|rename)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    static func holdsBack(_ state: ScreenState, _ request: String) -> Bool { (isBot(state) || isMessenger(state.bundleID)) && !wantsSending(request) }
 
     static func press(_ keys: String, in state: ScreenState, request: String, field: Control? = nil) -> Risk? {
         let chord = keys.lowercased().replacingOccurrences(of: " ", with: "")
@@ -81,7 +108,7 @@ enum Risk: String {
         if ["return", "enter"].contains(key) {
             if chord.contains("shift+") && !chord.contains("cmd") { return nil }
             if chord.contains("+") { return .send }
-            return submit(in: state, field: field, text: "", request: request)
+            return submit(in: state, field: field, text: field?.value ?? "", request: request)
         }
         if key == "space", !chord.contains("+") { return .unknown }
         if ["delete", "backspace"].contains(key), chord.contains("cmd") { return .delete }

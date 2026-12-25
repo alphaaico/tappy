@@ -272,7 +272,10 @@ private final class Walker {
         "AXSlider": "slider", "AXDisclosureTriangle": "disclosure", "AXRow": "row", "AXDateField": "date field",
     ]
     private static let clickableIfNamed: Set<String> = ["AXGroup", "AXImage", "AXCell", "AXStaticText"]
-    private static let maxControls = 130, maxCharacters = 8000, maxNodes = 5000
+    private static let maxControls = 130, maxCharacters = 8000, maxNodes = 5000, mostRead = 80_000
+
+    /// “-stopsEarly YES” reads as it once did, to compare in checks.
+    private static let stopsEarly = UserDefaults.standard.bool(forKey: "stopsEarly")
 
     private let app: NSRunningApplication?
     private var state = ScreenState()
@@ -311,12 +314,40 @@ private final class Walker {
             walk(child, depth: 0, web: false, clip: nil)
         }
         walk(window, depth: 0, web: false, clip: state.windowFrame.isEmpty ? nil : state.windowFrame)
+        if !Self.stopsEarly { addFocused(); shorten() }
         return state
+    }
+
+    /// The box with the cursor in it always counts, even in a window so full
+    /// that the reading stopped before it.
+    private func addFocused() {
+        guard let focused, !state.controls.contains(where: { CFEqual($0.element, focused) }) else { return }
+        let role = AX.string(focused, kAXRoleAttribute)
+        guard let kind = Self.names[role], ["AXTextField", "AXTextArea", "AXComboBox"].contains(role), let frame = AX.frame(focused), frame.width > 1 else { return }
+        let secure = AX.string(focused, kAXSubroleAttribute) == "AXSecureTextField", value = secure ? "" : AX.string(focused, kAXValueAttribute)
+        let label = clean(first(AX.string(focused, kAXTitleAttribute), AX.string(focused, kAXDescriptionAttribute), AX.string(focused, kAXPlaceholderValueAttribute)), 110)
+        let id = state.controls.count + 1
+        state.controls.append(Control(id: id, element: focused, role: kind, label: label, value: value, frame: frame, editable: true, secure: secure, web: ScreenReader.hasChromeInside(app!), state: nil))
+        add("[\(id)] \(secure ? "password field" : kind) \"\(label)\"" + (value.isEmpty ? "" : " = \"\(clean(value, 1500))\"") + " (cursor here)")
+    }
+    /// A long chat or page is cut in its middle, never at the end: that's where
+    /// the newest message and the box to write in are. Only text goes, no control.
+    private func shorten() {
+        var extra = characters - Self.maxCharacters
+        guard extra > 0 else { return }
+        var text = state.lines.indices.filter { state.lines[$0].hasPrefix("text ") }
+        // The first and the last part stay.
+        var kept = 0; while let i = text.first, kept < 2500 { kept += state.lines[i].count; text.removeFirst() }
+        kept = 0; while let i = text.last, kept < 3000 { kept += state.lines[i].count; text.removeLast() }
+        var gone = Set<Int>()
+        for i in text where extra > 0 { extra -= state.lines[i].count; gone.insert(i) }
+        guard let start = gone.min() else { return }
+        state.lines = state.lines.enumerated().compactMap { $0.offset == start ? "(some text left out here)" : gone.contains($0.offset) ? nil : $0.element }
     }
 
     private func walk(_ element: AXUIElement, depth: Int, web: Bool, clip: CGRect?) {
         nodes += 1
-        guard depth < 60, nodes < Self.maxNodes, characters < Self.maxCharacters, Date() < deadline else { return }
+        guard depth < 60, nodes < Self.maxNodes, characters < (Self.stopsEarly ? Self.maxCharacters : Self.mostRead), Date() < deadline else { return }
         var out: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(element, Self.attributes as CFArray, [], &out) == .success,
               let raw = out as? [CFTypeRef], raw.count == Self.attributes.count else { return }

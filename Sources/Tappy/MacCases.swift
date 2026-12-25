@@ -255,6 +255,7 @@ enum MacCases {
         _ = try? await Engine.shared.decide(user: "REQUEST\nhello", image: nil)
         if only == "talk" { try await WakeChecks.conversation(mac) }
         if only == "words" { try await WakeChecks.dictionary(mac) }
+        if only == "shown" { try await WakeChecks.shown(mac) }
         if only == "voice" { try await WakeChecks.wholeWay(mac) }
         if only == "behaviour" { await behaviour(mac); Memory.shared.store = saved; Checks.end("Behaviour") }
         var times: [Double] = []

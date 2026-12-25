@@ -275,14 +275,15 @@ final class Voice: ObservableObject {
             standby = false; awake = true; listening = true; patience = 8
             gate.hold(); follower?.mode = .request
             skipped = all.split(separator: " ").count - command.split(separator: " ").count
-            words = spelling?.fix(command) ?? command
+            words = Operator.asOrder(spelling?.fix(command) ?? command)
             waitForSilence(first: command.isEmpty)
             return
         }
         // The name may be spelled another way by the end, so its place counts too.
         let raw = awake ? Wake.command(in: all) ?? all.split(separator: " ").dropFirst(skipped).joined(separator: " ") : ownFrom.map { all.split(separator: " ").dropFirst($0).joined(separator: " ") } ?? all.trimmingCharacters(in: .whitespaces)
         // On a second reading it was only Tappy after all.
-        let next = ownFrom != nil && Echo.isOnly(all, ownLine) ? "" : spelling?.fix(raw) ?? raw
+        let fixed = spelling?.fix(raw) ?? raw
+        let next = ownFrom != nil && Echo.isOnly(all, ownLine) ? "" : sentence == nil ? Operator.asOrder(fixed) : fixed
         let changed = next != words
         words = next
         if listening, changed || !awake { waitForSilence(first: awake && next.isEmpty) }

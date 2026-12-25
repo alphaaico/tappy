@@ -302,7 +302,10 @@ private struct Desk: View {
             VStack(alignment: .leading) {
                 ForEach(["New chat", "Plugins", "Sites", "Alpha AI", "Recipe Chat - 1", "Garden-Website", "Spring 2027 Forecasts", "Bakery Social"], id: \.self) { row in Button(row) { if mac.fails("row") { return }; mac.page = row; mac.log.append("page \(row)") } }
             }.frame(width: 260, alignment: .leading)
-            VStack(alignment: .leading) { Text(mac.page.isEmpty ? "The live test has passed." : mac.page).font(.title); Spacer(); TextField("Work with Codex", text: $mac.prompt).accessibilityLabel("Work with Codex") }
+            VStack(alignment: .leading) { Text(mac.page.isEmpty ? "The live test has passed." : mac.page).font(.title)
+                // A long chat, as long as the ones people really have.
+                if mac.page == "Long chat" { ForEach(0..<16, id: \.self) { n in Text("Part \(n). " + Array(repeating: "The answer goes on about colours, fonts and many small details.", count: 11).joined(separator: " ")).font(.system(size: 3)).lineLimit(1) } }
+                Spacer(); TextField("Work with Codex", text: $mac.prompt).accessibilityLabel("Work with Codex") }
         }
     }
     @ViewBuilder private var form: some View {

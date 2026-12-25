@@ -16,7 +16,7 @@ MainActor.assumeIsolated {
         Task { @MainActor in
             do {
                 // “-ears apple” checks Apple's recognizer instead.
-                if ["speech", "dictation", "wake", "pauses", "alone", "echo", "aloud", "mic", "start", "finished", "standby", "compare", "do"].contains(kind), Parakeet.chosen { try await Parakeet.shared.prepare(download: false) }
+                if ["speech", "dictation", "wake", "pauses", "alone", "echo", "aloud", "mic", "start", "finished", "standby", "compare", "do", "writehere"].contains(kind), Parakeet.chosen { try await Parakeet.shared.prepare(download: false) }
                 switch kind {
                 case "access": Checks.access()
                 case "rules": Checks.rules()
@@ -41,6 +41,7 @@ MainActor.assumeIsolated {
                 case "looks": await Checks.looks(option("--app") ?? "", option("--say") ?? "", option("--icons"))
                 case "do": await Checks.real(option("--app") ?? "", option("--say") ?? "", restart: CommandLine.arguments.contains("--restart"))
                 case "room": try await WakeChecks.room()
+                case "writehere": try await WakeChecks.writeHere(option("--app") ?? "")
                 case "notes": try await Checks.notes()
                 case "bar": try await Checks.bar(option("--pictures"))
                 case "wake": try await WakeChecks.run(part: option("--part"))

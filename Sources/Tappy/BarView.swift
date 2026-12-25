@@ -22,8 +22,9 @@ struct BarView: View {
         if tappy.approval != nil || !text.isEmpty { return 460 }
         if hearing { return 460 }
         switch tappy.mode {
+        case .idle where tappy.aside != nil: return 460
         case .idle: return tappy.followingUp ? 330 : 270
-        case .working: return 340
+        case .working: return tappy.request.isEmpty ? 340 : 460
         case .answer(let said, let worked) where Self.isShort(said, worked): return 340
         default: return 460
         }
@@ -31,8 +32,8 @@ struct BarView: View {
     /// “Calendar is open.” needs no room of its own.
     static func isShort(_ said: String, _ worked: Bool) -> Bool { worked && said.count <= 30 && !said.contains("\n") }
     /// Someone has started to say the next thing.
-    /// Talk that isn't for Tappy leaves the bar as it is.
-    private var hearing: Bool { voice.listening && (!tappy.followingUp || voice.held || tappy.mode == .asking || Conversation.looksLikeRequest(voice.words)) }
+    /// Whatever is heard is shown, so nobody has to guess what Tappy made of it.
+    private var hearing: Bool { voice.listening && (!tappy.followingUp || voice.held || tappy.mode == .asking || !voice.words.isEmpty) }
 
     /// Changes when the bar opens, closes or shows something else.
     private var stage: String { "\(width) \(tappy.approval?.id.uuidString ?? "") \({ if case .answer(let said, _) = tappy.mode { return said }; return "" }())" }
@@ -69,7 +70,9 @@ struct BarView: View {
             Text(voice.words.isEmpty ? (tappy.dictating ? "Dictating. Say “stop dictation” to finish" : "Listening") : voice.words + (voice.expectsMore ? " …" : "")).font(.system(size: 14.5)).lineLimit(1).truncationMode(.head)
                 .foregroundStyle(voice.words.isEmpty ? .white.opacity(0.88) : Color.white)
         } else if case .working(let note) = tappy.mode {
-            Text(note).font(.system(size: 14.5)).lineLimit(1)
+            if tappy.request.isEmpty { Text(note).font(.system(size: 14.5)).lineLimit(1) } else { both(tappy.request, note) }
+        } else if tappy.mode == .idle, let aside = tappy.aside {
+            both(aside.words, tappy.shown.note)
         } else if case .answer(let said, let worked) = tappy.mode, Self.isShort(said, worked) {
             Label(said, systemImage: "checkmark").font(.system(size: 14.5)).lineLimit(1)
         } else if inPage {
@@ -81,6 +84,13 @@ struct BarView: View {
                 .background(alignment: .leading) { if text.isEmpty { Text(prompt).font(.system(size: 14.5)).foregroundStyle(.white.opacity(0.92)).lineLimit(1).padding(.leading, 2).allowsHitTesting(false).accessibilityHidden(true) } }
                 .accessibilityLabel("Ask Tappy")
         }
+    }
+    /// The user's words, and under them what is happening with them.
+    private func both(_ words: String, _ note: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(words).font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
+            Text(note).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
+        }.accessibilityElement(children: .combine)
     }
     private var asking: String {
         if tappy.approval?.risk.needsHand == true { return "Waiting for you" }

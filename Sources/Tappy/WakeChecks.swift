@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 
 /// `Tappy --check wake`: spoken audio goes through the same path as the
@@ -371,6 +372,89 @@ enum WakeChecks {
     }
 
     /// The whole way: spoken words in, and the test Mac's apps change.
+    /// A recorded “Hey Tappy, write here …” in the box of a real, open chat app.
+    /// Only with an empty box, never sent, and the words are taken out again.
+    static func writeHere(_ name: String) async throws {
+        let tappy = Operator.shared
+        guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name }) else { print("not running"); exit(1) }
+        // The recording goes in first, so the real microphone is never opened.
+        let recording = try speak("Hey Tappy, write here, this is a practice line.")
+        tappy.voice.source = recording; tappy.voice.cancel()
+        let quiet = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
+        guard quiet > 20 else { print("SKIPPED: someone is typing"); exit(1) }
+        await Hands.activate(app); await Hands.pause(600); tappy.follow(app)
+        func box() async -> Control? { await ScreenReader.read(app).controls.first { Risk.isComposer(ScreenState(app: app, appName: name, bundleID: app.bundleIdentifier ?? ""), $0) || $0.editable && $0.role == "text area" } }
+        func text() async -> String { (await box()).map { AX.string($0.element, kAXValueAttribute).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "" }
+        guard let place = await box() else { print("FAIL no box found"); exit(1) }
+        guard await text().isEmpty else { print("SKIPPED: the box isn’t empty"); exit(1) }
+        try await Hands.focus(place, in: app)
+        try await Engine.shared.wake()
+        var asked: [String] = []
+        let watcher = Task { while !Task.isCancelled { if let a = tappy.approval { asked.append(a.title); tappy.decide(false) }; await Hands.pause(80) } }
+        recording.framePosition = 0; tappy.voice.cancel(); tappy.voice.source = recording; tappy.standBy()
+        let began = Date(); var last = "", over = false
+        while Date().timeIntervalSince(began) < 40, !over {
+            let now = tappy.shown, line = "\("\(tappy.mode)".prefix { $0 != "(" }) “\(now.words)” \(now.note)"
+            if line != last { last = line; print(String(format: "  %5.1f s  ", Date().timeIntervalSince(began)) + line) }
+            if case .answer(let said, _) = tappy.mode { print("  says: \(said)"); over = true }
+            await Hands.pause(100)
+        }
+        tappy.stop(); watcher.cancel(); await Hands.pause(400)
+        let wrote = await text()
+        Checks.expect(Memory.plainName(wrote) == "this is a practice line", "the words are in the box: \(wrote.count) letters"); Checks.expect(asked.isEmpty, "no questions: \(asked)")
+        if Memory.plainName(wrote) == "this is a practice line" { try await Hands.focus(place, in: app); try await Hands.keys("cmd+a", in: app); try await Hands.keys("delete", in: app); await Hands.pause(400) }
+        Checks.expect(await text().isEmpty, "the box is empty again"); Checks.end("Write here")
+    }
+    /// What the bar says from the first word to the end, looked at ten times a
+    /// second. The user's words have to be there all the way.
+    static func shown(_ mac: TestMac) async throws {
+        let tappy = Operator.shared
+        func until(_ seconds: Double, _ done: () -> Bool) async -> Bool { let end = Date().addingTimeInterval(seconds); while Date() < end { if done() { return true }; await Hands.pause(60) }; return done() }
+        struct Seen { var at: Double, words: String, note: String, mode: String }
+        func watch(_ said: String, _ app: String, page: String = "", keep: Bool = false, most: Double = 40, _ done: @escaping () -> Bool) async throws -> [Seen] {
+            if !keep { tappy.stop(); mac.reset(); mac.show(app); mac.page = page; tappy.forget(); await Hands.pause(500) }
+            let file = try speak(said)
+            if keep { tappy.voice.source = file; tappy.voice.cancel(); tappy.listenAgain() } else { tappy.voice.cancel(); tappy.voice.source = file; tappy.standBy() }
+            var all: [Seen] = []; let began = Date()
+            var over = false
+            while Date().timeIntervalSince(began) < most, !over {
+                let now = tappy.shown, mode = "\(tappy.mode)".prefix { $0 != "(" }
+                if all.last.map({ $0.words != now.words || $0.note != now.note || $0.mode != String(mode) }) ?? true { all.append(Seen(at: Date().timeIntervalSince(began), words: now.words, note: now.note, mode: String(mode))) }
+                over = done() && !tappy.busy; await Hands.pause(100)
+            }
+            print("  “\(said)”"); for one in all { print(String(format: "    %5.1f s  %@  %@  %@", one.at, one.mode.padding(toLength: 9, withPad: " ", startingAt: 0), one.words.isEmpty ? "–" : "“\(one.words)”", one.note)) }
+            return all
+        }
+        /// Shown while listening, and still there while working.
+        func followed(_ all: [Seen], _ word: String) -> Bool {
+            guard let start = all.firstIndex(where: { $0.mode == "working" }) else { return all.contains { $0.words.localizedCaseInsensitiveContains(word) } }
+            return all[..<start].contains { $0.words.localizedCaseInsensitiveContains(word) } && all[start...].filter { $0.mode == "working" }.allSatisfy { $0.words.localizedCaseInsensitiveContains(word) }
+        }
+        try await Engine.shared.wake()
+        for said in ["Hey Tappy, write here, build the full site.", "Hey Tappy. [[slnc 1500]] Write here to build the full site.", "Hey Tappy, type in this chat, build the full site."] {
+            let all = try await watch(said, "ChatGPT", page: "Long chat") { !mac.prompt.isEmpty || { if case .answer = tappy.mode { return true }; return false }() }
+            await Hands.pause(700)
+            Checks.expect(followed(all, "full site"), "the words are shown while they're said, and while Tappy works")
+            Checks.expect(Memory.plainName(mac.prompt) == "build the full site", "in a very long chat they reach the box: “\(mac.prompt)”, \(String(format: "%.1f", all.last?.at ?? 0)) s, \(tappy.trail)")
+        }
+        // Written, and sent only once that's asked for.
+        Checks.expect(mac.asked.isEmpty && !mac.prompt.isEmpty, "nothing was sent yet: \(mac.asked)")
+        // Without the name, in the same conversation.
+        _ = await until(5) { tappy.followingUp }
+        var all = try await watch("Open the calendar.", "", keep: true, most: 14) { mac.app == "Calendar" }
+        Checks.expect(mac.app == "Calendar" && followed(all, "calendar"), "a request without the name is shown too")
+        _ = await until(5) { tappy.followingUp && !tappy.busy }
+        all = try await watch("Yeah, he told me the same thing yesterday.", "", keep: true, most: 12) { tappy.aside?.skipped == true }
+        Checks.expect(all.contains { $0.words.localizedCaseInsensitiveContains("yesterday") } && tappy.aside?.skipped == true && !tappy.busy, "talk that isn't for Tappy is shown as skipped, and starts nothing")
+        // Something it has to think about, and something that can't be done.
+        all = try await watch("Hey Tappy, write here a two line poem about rain.", "ChatGPT", page: "Long chat") { !mac.prompt.isEmpty || { if case .answer = tappy.mode { return true }; return false }() }
+        await Hands.pause(500)
+        Checks.expect(mac.prompt.range(of: "rain|sky|cloud|drop|storm|puddle", options: [.regularExpression, .caseInsensitive]) != nil && mac.prompt.contains("\n") && !mac.prompt.localizedCaseInsensitiveContains("poem about") && followed(all, "rain"), "“write here a poem” writes a poem: “\(mac.prompt.prefix(90))”")
+        let began = Date()
+        all = try await watch("Hey Tappy, make the purple walrus dance on the left side.", "ChatGPT", page: "Long chat", most: 60) { if case .answer = tappy.mode { return true }; return false }
+        Checks.expect(!tappy.busy && Date().timeIntervalSince(began) < 45, String(format: "something impossible ends with an answer after %.0f s: %@", Date().timeIntervalSince(began), "\(tappy.mode)"))
+        tappy.stop(); Checks.end("Shown")
+    }
     static func wholeWay(_ mac: TestMac) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let tappy = Operator.shared
