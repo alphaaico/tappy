@@ -786,6 +786,19 @@ print("     the real cursor \(NSEvent.mouseLocation == mouse ? "didn’t move" :
             print("  \(name): \(Int(start.width - 44))×\(Int(start.height - 44)) → \(Int(bar.frame.width - 44))×\(Int(bar.frame.height - 44)) in \(steps.count) steps")
             if let folder { shot += 1; let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-o", "-l", "\(bar.windowNumber)", "\(folder)/real-\(shot)-\(name).png"]; try p.run(); p.waitUntilExit() }
         }
+        // While someone talks, the loudness changes many times a second. That must not hold the bar back.
+        for named in [true, false] {
+            tappy.preview(.idle, nil); tappy.voice.pretend("", reading: false); try await Task.sleep(for: .milliseconds(400)); bar.orderOut(nil); try await Task.sleep(for: .milliseconds(200))
+            let called = Date(); var seen: Double?
+            if named { tappy.preview(.listening, nil) }
+            while Date().timeIntervalSince(called) < 2 {
+                tappy.voice.pretend("open notes", reading: false)
+                if seen == nil, bar.isVisible { seen = Date().timeIntervalSince(called) }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            print(String(format: "  bar after %.2f s", seen ?? 9)); expect((seen ?? 9) < 0.25, "the bar is there at once while you keep talking (\(seen.map { String(format: "%.2f s", $0) } ?? "not within 2 s"))")
+        }
+        tappy.preview(.idle, nil); tappy.voice.pretend("", reading: false); shell.showBar(focus: false); try await Task.sleep(for: .milliseconds(600))
         try await watch("resting", 0.3)
         let small = bar.frame.height
         tappy.preview(.working("Opening Notes"), nil); try await watch("working", 0.7)

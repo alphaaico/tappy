@@ -381,9 +381,13 @@ final class Operator: ObservableObject {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Shows the bar, the moment the name is heard.
+    var awoke: (() -> Void)?
     private func woken() -> Bool {
         Speech.shared.stop()
-        if !busy { mode = .listening; look() }
+        if !busy { mode = .listening }
+        awoke?()
+        if !busy { look() }
         if fixture == nil { NSSound(named: "Pop")?.play() }
         Task { try? await engine.wake() }
         Task { await Whisper.shared.prepare() }

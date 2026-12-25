@@ -81,7 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // macOS only passes on key presses once Accessibility is on.
         Access.shared.$control.removeDuplicates().dropFirst().sink { [weak self] on in if on { DispatchQueue.main.async { self?.watchHands() } } }.store(in: &following)
         Hands.passThrough = { [weak self] on in self?.bar.ignoresMouseEvents = on }
-        tappy.objectWillChange.merge(with: tappy.voice.objectWillChange, Startup.shared.objectWillChange).debounce(for: .milliseconds(150), scheduler: DispatchQueue.main).sink { [weak self] in self?.tidy() }.store(in: &following)
+        followState()
+        tappy.awoke = { [weak self] in self?.appear() }
         tappy.willAct = { [weak self] in self?.letGo() }
         Engine.shared.refresh(); Access.shared.check()
         var parts = Set<Startup.Part>()
@@ -152,10 +153,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let watcher { watchers.append(watcher) }
     }
 
+    private func followState() {
+        tappy.objectWillChange.merge(with: tappy.voice.objectWillChange, Startup.shared.objectWillChange)
+            // At a steady pace. Waiting for a quiet moment would wait for as long as someone talks.
+            .throttle(for: .milliseconds(100), scheduler: DispatchQueue.main, latest: true).receive(on: DispatchQueue.main).sink { [weak self] in self?.tidy() }.store(in: &following)
+    }
+
     /// The real bar on its own, for checking how it opens and closes.
     func barForChecks() -> NSPanel {
         makeBar()
-        tappy.objectWillChange.debounce(for: .milliseconds(150), scheduler: DispatchQueue.main).sink { [weak self] in self?.tidy() }.store(in: &following)
+        tappy.awoke = { [weak self] in self?.appear() }
+        followState()
         showBar(focus: false)
         return bar
     }
@@ -256,6 +264,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func tryOut(_ words: String) {
         if tappy.busy { return }
         tappy.dismiss(); showBar(focus: true); tappy.draft = words
+    }
+    /// The name was heard: the bar first, before the sound.
+    private func appear() {
+        hiding?.cancel(); lastState = ""
+        showBar(focus: false)
     }
     func showBar(focus: Bool) {
         if !bar.isVisible, let size = bar.contentView?.fittingSize { lastState = ""; place(size); DispatchQueue.main.async { self.tidy() } }
